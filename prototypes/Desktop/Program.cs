@@ -29,7 +29,7 @@ public sealed class App : Application
                     Environment.SpecialFolderOption.DoNotVerify), "Orsetto-Draft-Prototype")));
             window.DataContext = model;
             desktop.MainWindow = window;
-            window.Closed += (_, _) => model.Stop();
+            window.Closed += (_, _) => model.Dispose();
         }
         base.OnFrameworkInitializationCompleted();
     }

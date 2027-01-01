@@ -5,13 +5,20 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="Title" xml:space="preserve"><value>Weekly report · Offline prototype</value></data>
-  <data name="Instructions" xml:space="preserve"><value>Choose the synthetic folder containing meeting-one.md and meeting-two.md. Starting a draft stores its run history, proposed path and preview in local app data. Only the latest run reopens. No report will be written.</value></data>
+  <data name="Instructions" xml:space="preserve"><value>Choose a local NTFS folder on Windows with the synthetic meeting-one.md and meeting-two.md (UTF-8, up to 512 bytes each). Starting a draft stores its run history, proposed path and preview in local app data. Only the latest run reopens. No report will be written.</value></data>
   <data name="Select" xml:space="preserve"><value>Choose fixture folder</value></data>
   <data name="Simulate" xml:space="preserve"><value>Simulate an unavailable local client</value></data>
   <data name="Preview" xml:space="preserve"><value>Draft preview · weekly-report.md (read-only)</value></data>
   <data name="Empty" xml:space="preserve"><value>Choose a fixture to enable drafting.</value></data>
   <data name="Checking" xml:space="preserve"><value>Waiting for a valid fixture…</value></data>
-  <data name="Invalid" xml:space="preserve"><value>Cannot read the expected synthetic notes. Choose the selected folder with both original notes and no links.</value></data>
+  <data name="Invalid" xml:space="preserve"><value>The notes do not match the synthetic fixture. Choose the folder with both original UTF-8 notes.</value></data>
+  <data name="Denied" xml:space="preserve"><value>Access denied. Choose a permitted folder with the two original Markdown files and no links.</value></data>
+  <data name="Missing" xml:space="preserve"><value>A meeting note is missing. Choose a folder containing both notes.</value></data>
+  <data name="Unreadable" xml:space="preserve"><value>Cannot read the folder or notes. Close any app locking them and choose the folder again.</value></data>
+  <data name="EmptyNote" xml:space="preserve"><value>A meeting note is empty. Choose the folder with both complete notes.</value></data>
+  <data name="TooLarge" xml:space="preserve"><value>A meeting note exceeds the 512-byte limit. Choose the original fixture folder.</value></data>
+  <data name="Moved" xml:space="preserve"><value>The selected folder is missing, moved or replaced. Choose it again.</value></data>
+  <data name="Unsupported" xml:space="preserve"><value>This reader requires Windows 10 or later and a local NTFS drive. No alternative reader is available.</value></data>
   <data name="Ready" xml:space="preserve"><value>Both synthetic notes matched. Ready to draft offline.</value></data>
   <data name="Waiting" xml:space="preserve"><value>Waiting for the simulated local client… You can stop drafting.</value></data>
   <data name="Stopped" xml:space="preserve"><value>Stopped. The partial draft was discarded. You can restart.</value></data>

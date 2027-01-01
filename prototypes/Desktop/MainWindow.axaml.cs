@@ -12,9 +12,9 @@ public partial class MainWindow : Window
             if (DataContext is not DraftViewModel model) return;
             model.PropertyChanged += (_, change) =>
             {
-                if (change.PropertyName == nameof(model.Status) && model.State is DraftState.Pending
+                if (change.PropertyName == nameof(model.Status) && (DraftViewModel.IsReadError(model.State) || model.State is DraftState.Pending
                     or DraftState.Interrupted or DraftState.JournalDenied or DraftState.JournalFailed
-                    or DraftState.InvalidTransition)
+                    or DraftState.InvalidTransition))
                     StatusText.Focus();
             };
             await model.RecoverAsync();
@@ -27,7 +27,7 @@ public partial class MainWindow : Window
             if (DataContext is DraftViewModel model)
             {
                 await model.SelectCommand.ExecuteAsync(null);
-                if (IsVisible) Picker.Focus();
+                if (IsVisible && !DraftViewModel.IsReadError(model.State)) Picker.Focus();
             }
         };
     }

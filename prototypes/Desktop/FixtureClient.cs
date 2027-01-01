@@ -15,28 +15,25 @@ internal static class Fixture
         Open question: Is a rehearsal needed?
         """;
 
-    public static async Task<bool> MatchesAsync(string folder, CancellationToken token)
+    internal static ChatMessage[] Request(ReportGrant grant, CancellationToken token)
     {
-        if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) return false;
-        return await MatchesNoteAsync("meeting-one.md", First) &&
-               await MatchesNoteAsync("meeting-two.md", Second);
-
-        async Task<bool> MatchesNoteAsync(string name, string expected)
-        {
-            var file = new FileInfo(Path.Combine(folder, name));
-            if (!file.Exists || file.Length > 512 || file.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                return false;
-            var text = await File.ReadAllTextAsync(file.FullName, token);
-            return text.ReplaceLineEndings("\n").TrimEnd('\n') == expected.ReplaceLineEndings("\n");
-        }
+        var notes = grant.Read(token, "meeting-one.md", "meeting-two.md");
+        if (!Matches(notes[0], First) || !Matches(notes[1], Second))
+            throw new NoteException(ReadFailure.Invalid);
+        return
+        [
+            new(ChatRole.User, "Draft a weekly report listing the decisions and open questions."),
+            new(ChatRole.User, notes[0]),
+            new(ChatRole.User, notes[1])
+        ];
     }
 
-    public static ChatMessage[] Request() =>
-    [
-        new(ChatRole.User, "Draft a weekly report listing the decisions and open questions."),
-        new(ChatRole.User, First),
-        new(ChatRole.User, Second)
-    ];
+    private static bool Matches(string text, string expected)
+    {
+        string normalized = text.Replace("\r\n", "\n");
+        if (normalized.EndsWith('\n')) normalized = normalized[..^1];
+        return normalized == expected.ReplaceLineEndings("\n");
+    }
 }
 
 internal sealed class DraftUnavailableException : Exception { }
@@ -47,7 +44,7 @@ internal sealed class FixtureClient(bool simulateFailure) : IChatClient
         IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var notes = messages.Skip(1).Select(message => message.Text.Split('\n')).ToArray();
+        var notes = messages.Skip(1).Select(message => message.Text.ReplaceLineEndings("\n").Split('\n')).ToArray();
         await Task.Delay(1200, cancellationToken);
         if (simulateFailure)
             throw new DraftUnavailableException();
