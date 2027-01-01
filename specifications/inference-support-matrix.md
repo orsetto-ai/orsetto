@@ -7,7 +7,7 @@
 The proof investigates **Microsoft.AI.Foundry.Local 2.5.0** and **Microsoft.AI.Foundry.Local.Runtime 2.5.0** with **.NET 10.0.405** and the model variant **`qwen2.5-0.5b-instruct-generic-cpu:4`**.
 
 - Microsoft publishes the C# SDK and native runtime as 2.5.0 packages. The package metadata and restored proof dependency graph resolved those packages together with `Microsoft.ML.OnnxRuntime` 1.32.0 and `Microsoft.ML.OnnxRuntimeGenAI.Foundry` 0.20.0.
-- The probe subsequently built with the isolated .NET SDK 10.0.405. The observed inference runs used .NET SDK 11.0.101 and .NET runtime 10.0.16; inference has not been rerun with the 10.0.405-built probe.
+- A cached-model probe built with the isolated .NET SDK 10.0.405 also completed the synthetic native-SDK tool-call round trip on .NET runtime 10.0.16.
 - Microsoft’s C# tool-calling guide demonstrates tool calls for a Foundry Local model, and an authorized Windows proof exercised the exact variant and tool-call round trip described below. This is evidence for one native-SDK configuration, not an Agent Framework integration or a cross-platform support claim.
 - Microsoft’s Agent Framework documentation does not currently list .NET Foundry Local integration support. A separate provider decision and integration proof remain required.
 - No weights or runtime were added to the repository.
@@ -16,7 +16,7 @@ The proof investigates **Microsoft.AI.Foundry.Local 2.5.0** and **Microsoft.AI.F
 
 | Item | Candidate / observed value | Evidence and limits |
 |---|---|---|
-| .NET SDK | Candidate **10.0.405** | Listed on the official [.NET 10 download page](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Installed in isolated session storage; the probe built with no warnings or errors. Inference with that build has not been tested. |
+| .NET SDK | Candidate **10.0.405** | Listed on the official [.NET 10 download page](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Installed in isolated session storage; the probe built with no warnings or errors and completed a cached-model round trip. |
 | System SDK inventory | **9.0.205, 9.0.313, 9.0.321, 11.0.101** | `dotnet --list-sdks` on the observed Windows machine on 2027-01-01, before installing 10.0.405 separately. |
 | Proof runtime | **.NET runtime 10.0.16** | Reported by the disposable probe executable. |
 | Foundry Local C# SDK | **Microsoft.AI.Foundry.Local 2.5.0** | [NuGet package](https://www.nuget.org/packages/Microsoft.AI.Foundry.Local/2.5.0); package metadata includes `net8.0`, `net9.0`, and `.NETStandard2.0` assets. The package was restored successfully by the Windows proof. |
@@ -56,6 +56,7 @@ Peak process working set varied with the executed run:
 | Tool-call probe | 1,719,783,424 bytes |
 | Tool-call round trip | 1,779,294,208 bytes |
 | Final listener-check round trip | 1,779,556,352 bytes |
+| .NET 10 SDK cached-model round trip | 1,786,839,040 bytes |
 
 The catalog’s `fileSizeBytes` value of 861,939,957 and `vRamFootprintBytes` value of 862,107,904 are not verified minimums for disk, RAM, or VRAM. The package metadata provides no minimum hardware profile.
 
@@ -83,7 +84,7 @@ With user authorization, a disposable Windows x64 probe:
 6. Supplied the synthetic tool result 42 in the follow-up and observed the native SDK return 42.
 7. Kept the SDK listener configuration property at `null` before and after inference.
 
-The text-generation run downloaded an initially uncached model and observed 878,097,722 bytes in the model cache. The later tool-call runs used the cached model. These runs used .NET SDK 11.0.101 and runtime 10.0.16, not the candidate .NET 10.0.405 SDK. A later compile with isolated SDK 10.0.405 succeeded; it did not rerun inference.
+The text-generation run downloaded an initially uncached model and observed 878,097,722 bytes in the model cache. The later tool-call runs used the cached model. The initial runs used .NET SDK 11.0.101 and runtime 10.0.16. A separate probe built with isolated .NET SDK 10.0.405 used the cached model and the same runtime; it emitted one valid synthetic tool call, received the result 42 and returned a response containing 42. The first call produced no text updates because it requested a tool call. No model download was requested by that probe.
 
 The proof set `DisableNonessentialTelemetry` before SDK initialization and also set diagnostic environment variables. The SDK documentation states that a minimal `ProcessInfo` event may still be sent. This experiment does not establish production telemetry behavior or prove that telemetry was suppressed.
 
@@ -101,7 +102,7 @@ The proof did not start the optional REST service and observed no SDK-configured
 
 ### Issue #26 acceptance evidence
 
-- **Exact package and RID inventory:** Verified for Foundry Local 2.5.0 and its native runtime. The probe built with isolated SDK 10.0.405; the observed inference used SDK 11.0.101 and runtime 10.0.16.
+- **Exact package and RID inventory:** Verified for Foundry Local 2.5.0 and its native runtime. A Windows cached-model round trip used the isolated SDK 10.0.405 build and runtime 10.0.16.
 - **Small tool-capable model:** Verified the resolved CPU model variant and its native tool-call round trip. Acquisition, loading, and invocation were exercised on Windows only.
 - **Acquisition and catalog terms:** Verified that the catalog selected exact variant 4 and that catalog terms are labeled Apache-2.0. The acquired directory lacked license/notice files, and independent redistribution verification remains necessary.
 - **Tested versus untested configurations:** Verified only one Windows x64 configuration. Windows ARM64, Linux x64, Linux ARM64, and macOS Apple Silicon remain untested. macOS Intel is unsupported by the package’s missing `osx-x64` asset.
@@ -110,7 +111,6 @@ The proof did not start the optional REST service and observed no SDK-configured
 
 ### Genuine remaining verification
 
-- Run inference using the probe built with `.NET 10.0.405` and `Microsoft.AI.Foundry.Local` 2.5.0.
 - Establish minimum and recommended OS, CPU, accelerator, RAM/VRAM, and installed-storage requirements from repeatable cross-platform tests.
 - Test Windows ARM64, Linux x64, Linux ARM64, and macOS Apple Silicon; add explicit macOS Intel incompatibility to supported-product guidance.
 - Decide and prove an Agent Framework integration strategy that preserves the no-listener, local-only boundary. The native SDK proof does not satisfy this criterion.
