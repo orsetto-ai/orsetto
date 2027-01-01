@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.0.2] - 2027-01-01
+
+This planning pre-release contains documentation only; there is no runnable application.
+
+### Added
+
+- **Embedded inference support matrix** - Platform, package and proof-model evidence identifies what remains untested before local inference can be supported.
+
 ## [0.0.1] - 2027-01-01
 
 This planning pre-release contains documentation only; there is no runnable application.
