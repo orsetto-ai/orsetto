@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Desktop"
+        x:Class="Desktop.RecoveryWindow" x:DataType="local:RecoveryViewModel"
+        Title="{Binding Title}" Width="680" Height="740">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="24" Spacing="12">
+      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="23" TextWrapping="Wrap"/>
+      <TextBlock Text="{Binding Notice}" TextWrapping="Wrap"/>
+      <Button x:Name="Prepare" Command="{Binding PrepareCommand}" AutomationProperties.Name="{Binding PrepareLabel}">
+        <TextBlock Text="{Binding PrepareLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <Button x:Name="TimeoutAttempt" Command="{Binding TimeoutCommand}" AutomationProperties.Name="{Binding TimeoutLabel}">
+        <TextBlock Text="{Binding TimeoutLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <Button Command="{Binding EmptyCommand}" AutomationProperties.Name="{Binding EmptyLabel}">
+        <TextBlock Text="{Binding EmptyLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <Button Command="{Binding TruncateCommand}" AutomationProperties.Name="{Binding TruncateLabel}">
+        <TextBlock Text="{Binding TruncateLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <Button x:Name="CancelAttempt" Command="{Binding CancelCommand}" AutomationProperties.Name="{Binding CancelLabel}">
+        <TextBlock Text="{Binding CancelLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <SelectableTextBlock Text="{Binding Announcement}" TextWrapping="Wrap" Focusable="True"
+                           AutomationProperties.Name="{Binding Announcement}" AutomationProperties.LiveSetting="Polite"/>
+      <Button x:Name="NextTurn" Command="{Binding NextCommand}" AutomationProperties.Name="{Binding NextLabel}">
+        <TextBlock Text="{Binding NextLabel}" TextWrapping="Wrap"/>
+      </Button>
+    </StackPanel>
+  </ScrollViewer>
+</Window>

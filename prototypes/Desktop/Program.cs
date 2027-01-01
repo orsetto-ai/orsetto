@@ -15,7 +15,13 @@ public sealed class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { Args: ["--conversation-recovery"] } demo)
+        {
+            var model = new RecoveryViewModel();
+            demo.MainWindow = new RecoveryWindow { DataContext = model };
+            demo.MainWindow.Closed += (_, _) => model.Dispose();
+        }
+        else if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var window = new MainWindow();
             var model = new DraftViewModel(fail => new FixtureClient(fail), async title =>

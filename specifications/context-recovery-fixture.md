@@ -1,9 +1,9 @@
 # Disposable conversation recovery fixture (#34)
 
 Issue #34 belongs to chat continuity epic #9 and follows the disposable journal
-work in #30. This is a test-only prototype, not a production chat implementation.
-The recovery service and its host are compiled into the **test assembly only**,
-not the desktop app. The app has no conversation screen yet.
+work in #30. This is a disposable synthetic prototype, not production chat.
+The desktop demo and tests share one recovery service and journal implementation.
+Only the **test assembly** contains the path-based conversation host.
 
 ## What the fixture checks
 
@@ -56,9 +56,9 @@ real boundary failure, **not** a supported deployment. Concurrent path
 substitution and SQLite sidecar substitution are also not prevented. Forged
 journals, network volumes and cross-machine coordination are not secured.
 
-The app therefore fails closed: it has no conversation host or recovery service
-to call, and a test checks that the host type is absent from the app assembly.
-The fixture must only use synthetic data in isolated test directories without
+The desktop demo therefore has no persistent conversation host, and a test
+checks that the path-based host type is absent from the app assembly.
+The file-backed tests must only use synthetic data in isolated test directories without
 untrusted concurrent writers. Do not copy it back into the app as-is.
 
 Removing this blocker requires an app-owned directory whose identity and access
@@ -70,18 +70,24 @@ directory/identity boundary or an appropriate SQLite VFS would need design and
 platform-specific tests; a lock name or a one-time path check alone is not
 sufficient.
 
-No local-model adapter, Foundry Local, Microsoft Agent Framework orchestration,
-desktop UI, localization or accessibility behavior is implemented or verified
-by this fixture. It does not change #33's report-write checkpoint.
+No local-model adapter, Foundry Local or Microsoft Agent Framework orchestration
+is exercised. This does not change #33's report-write checkpoint.
 
-## Smallest observable next step
+## In-memory desktop check
 
-After establishing the app-owned directory and SQLite identity boundary, a UI
-specialist could add a synthetic-only view-model command that seeds this
-fixture, starts a scripted attempt, and presents its status and recovered
-context. A separate cancel command and explicit smaller retry or next-turn
-action could make the failure path observable without executing any tool or
-reading user files. The view should localize complete messages and expose status
-to keyboard and assistive technology users. Exercise the actual desktop app,
-including restart and focus/announcement behavior, before claiming #34 is
-complete. Real-model integration and semantic checks require separate evidence.
+Run `dotnet run --project prototypes/Desktop -- --conversation-recovery`.
+This selects the demo instead of initializing the draft workflow. Each fresh
+conversation uses a unique SQLite memory database with a keeper connection
+and unpooled operation connections. It **does not survive restart**.
+
+1. Use Tab, Shift+Tab and Space to start a fresh conversation and choose
+   timeout, empty output or truncation. During timeout, also try Cancel.
+   Verify that competing commands are disabled and cancellation has focus.
+2. Check the announced result, message 41, previous summary, pin and single
+   tool result. Add the next turn once. Check that the new message appears
+   outside the summary. No reply is generated. Smaller retry is test-only.
+3. Close mid-attempt and relaunch. Expect the initial state, not restored
+   context. Minimizing and restoring must not start another operation.
+4. On Windows, macOS and Linux, check focus and announcements with Narrator,
+   VoiceOver and Orca respectively. Check wrapping, scrolling and reachable
+   commands at 200% scale, with larger fonts and expanded translated resources.
