@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.1] - 2027-01-02
+
+This planning pre-release adds evidence, not a production support guarantee.
+
+### Added
+
+- **Inference support matrix** - Record the selected local proof model, package and platform evidence, and known hardware, storage and licensing gaps.
+
 ## [0.5.0] - 2027-01-02
 
 This planning pre-release extends the disposable prototype, not a production application.
