@@ -1,0 +1,55 @@
+# Streaming inference boundary
+
+**Issue #28: incomplete.** The desktop prototype still uses its synthetic fixture
+client. `StreamingChatClient` is an opt-in `IChatClient` wrapper over an injected
+backend, not a Foundry integration. No native backend or factory is supplied.
+The wrapper does not initialize the SDK, download a model, or persist request
+content. A typed unavailable-model failure carries the name separately from its
+generic diagnostic message. Callers must not log an untrusted name.
+
+The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
+It demonstrates partial text, cancellation, timeout, unavailability and failure;
+its output is not model inference. It will keep the send action unavailable while
+the synthetic backend is still cleaning up after a stopped request.
+
+The 2.5.0 SDK can send a minimal ProcessInfo event even with nonessential telemetry
+disabled. Offline isolation has not been demonstrated, so the native SDK must not
+be wired into the app on that evidence. An upstream CI-specific early return for
+1DS uploads does not exclude other network paths. Neither `CI` nor
+`ORT_DISABLE_TELEMETRY` is a verified no-egress boundary. No cloud fallback or
+listener is enabled by this boundary.
+
+The backend contract requires serialized updates and a task that completes only
+after the underlying producer and per-request cleanup have finished. The wrapper
+preserves update order with bounded buffering, exposes completion or a sanitized
+failure through the stream, and keeps the slot busy after cancellation or timeout
+until that task and cancellation callbacks finish. It observes late failures without
+retaining provider exceptions. A cancellation callback failure becomes a sanitized
+producer failure. If cancellation or timeout was already returned to the consumer,
+that terminal result cannot be replaced: `WhenIdleAsync` exposes the later producer
+outcome, and `TakeFailure` retains a sanitized failure category across later turns.
+The retained category coalesces failures and carries no provider details.
+
+Disposal requests cancellation; asynchronous disposal waits for the backend before
+disposing it. The idle transition and ownership of backend disposal are decided
+together under a lock. A backend that returns before native cleanup violates the
+contract and cannot safely be used. The timeout is observable while the consumer is
+actively requesting updates. Caller cancellation or the deadline also requests
+backend cancellation while the consumer is paused between updates; a paused
+consumer observes its terminal outcome on its next move. An abandoned enumerator
+must still be disposed.
+Non-streaming responses support text only and reject other content rather than
+discarding it. Tool calls in streaming updates remain proposals, not actions.
+
+Before completing #28, establish an approved way to prevent unintended network
+access and verify cached-model availability without a download. Set
+`DisableNonessentialTelemetry` before SDK initialization. A native adapter must
+enable streaming on its session and satisfy the backend lifetime contract. Test
+actual cached inference and offline behavior only with explicit authorization and a
+proven isolation method. Windows, macOS and Linux device results must be recorded
+separately; none are established by this boundary.
+
+The accompanying synthetic tests cover ordered updates, terminal failures,
+cancellation, timeout, busy behavior, ignored cancellation, late faults and
+disposal, including paused consumers, callback cleanup and competing disposal
+transitions. These tests are not evidence of native SDK behavior.
