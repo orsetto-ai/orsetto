@@ -9,7 +9,7 @@ The proof investigates **Microsoft.AI.Foundry.Local 2.5.0** and **Microsoft.AI.F
 - Microsoft publishes the C# SDK and native runtime as 2.5.0 packages. The package metadata and restored proof dependency graph resolved those packages together with `Microsoft.ML.OnnxRuntime` 1.32.0 and `Microsoft.ML.OnnxRuntimeGenAI.Foundry` 0.20.0.
 - A cached-model probe built with the isolated .NET SDK 10.0.405 also completed the synthetic native-SDK tool-call round trip on .NET runtime 10.0.16.
 - Microsoft’s C# tool-calling guide demonstrates tool calls for a Foundry Local model, and an authorized Windows proof exercised the exact variant and tool-call round trip described below. This is evidence for one native-SDK configuration, not an Agent Framework integration or a cross-platform support claim.
-- Microsoft’s Agent Framework documentation does not currently list .NET Foundry Local integration support. A separate provider decision and integration proof remain required.
+- Microsoft’s Agent Framework documentation says Foundry Local is not currently supported in .NET. A separate provider decision and integration proof remain required.
 - No weights or runtime were added to the repository.
 
 ## Versions and package evidence
@@ -35,12 +35,14 @@ The SDK project source at the package-recorded commit lists these runtime identi
 |---|---|---|
 | Windows x64 | `win-x64` asset | **Locally restored and exercised on one Windows 11 x64 machine.** This is not a minimum-hardware or cross-device result. |
 | Windows ARM64 | `win-arm64` asset | **Not tested.** Minimum Windows version and hardware requirements remain unspecified. |
-| Linux x64 | `linux-x64` asset | **Not tested.** Distribution/version, driver, and hardware requirements remain unspecified. |
-| Linux ARM64 | `linux-arm64` asset; package describes it as **CPU-only** | **Not tested.** Minimum OS, processor, memory, and model suitability remain unspecified. |
+| Linux x64 | `linux-x64` asset; upstream documents glibc 2.28 or newer | **Not tested.** Distribution/version, driver, and hardware requirements remain unspecified. |
+| Linux ARM64 | `linux-arm64` asset; package describes it as **CPU-only**; upstream documents glibc 2.34 or newer | **Not tested.** Minimum OS, processor, memory, and model suitability remain unspecified. |
 | macOS Apple Silicon | `osx-arm64` asset | **Not tested.** Minimum macOS version and hardware/storage requirements remain unspecified. |
 | macOS Intel (x64) | No `osx-x64` asset in the package RID list | **Unsupported by the 2.5.0 native runtime package.** The .NET SDK supports Intel macOS, but that does not supply a Foundry runtime asset. |
 
 Microsoft’s separate [Windows WinML quickstart](https://learn.microsoft.com/en-us/windows/ai/foundry-local/get-started) requires Windows 11 24H2 or later. It uses Windows-specific APIs, so that requirement is not treated as a verified minimum for this cross-platform native package.
+
+[Upstream runtime documentation at the package-recorded commit](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/README.md) specifies the Linux glibc prerequisites above, including for ARM64 CPU-only use. It also discusses CUDA on Linux ARM64, while the 2.5.0 runtime package describes that platform as CPU-only. This discrepancy is unresolved; neither GPU support nor these prerequisites have been tested in Orsetto.
 
 Microsoft's [Foundry Local workshop](https://github.com/microsoft-foundry/Foundry-Local-Lab/blob/main/labs/part1-getting-started.md) says memory and disk vary by model and suggests 8 GB RAM and 10 GB of free disk for its examples. Those workshop recommendations are not verified requirements for this model or package.
 
@@ -124,6 +126,7 @@ The proof did not start the optional REST service and observed no SDK-configured
 
 - [Foundry Local C# SDK 2.5.0 on NuGet](https://www.nuget.org/packages/Microsoft.AI.Foundry.Local/2.5.0) and [runtime 2.5.0 nuspec](https://api.nuget.org/v3-flatcontainer/microsoft.ai.foundry.local.runtime/2.5.0/microsoft.ai.foundry.local.runtime.nuspec)
 - [SDK project and RIDs at the repository commit recorded by the NuGet package](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cs/src/Microsoft.AI.Foundry.Local.csproj)
+- [Native runtime documentation at the package-recorded commit](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/README.md)
 - [Foundry Local SDK reference](https://learn.microsoft.com/en-us/azure/foundry-local/reference/reference-sdk-current)
 - [C# tool-calling guide](https://learn.microsoft.com/en-us/azure/foundry-local/how-to/how-to-use-tool-calling-with-foundry-local)
 - [Agent Framework Foundry Local integration status](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/foundry-local)
