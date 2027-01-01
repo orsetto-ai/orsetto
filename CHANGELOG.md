@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0] - 2027-01-01
+
+This planning pre-release extends the disposable prototype, not a production application.
+
+### Added
+
+- **Exact write review** - Review the simulated agent, destination and full draft, then deny or approve a single simulated operation. No report is written; reopening a pending review does not restore permission.
+
 ## [0.3.0] - 2027-01-01
 
 This planning pre-release extends the disposable prototype, not a production application.

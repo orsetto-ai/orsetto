@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.AI;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace Desktop.Tests;
@@ -34,9 +35,9 @@ public sealed class DraftTests : IDisposable
         root.Delete(true);
     }
 
-    private DraftViewModel Create(Func<bool, IChatClient> factory)
+    private DraftViewModel Create(Func<bool, IChatClient> factory, RecordingWriter? recorder = null)
     {
-        var model = new DraftViewModel(factory, _ => Task.FromResult<string?>(selected), new DraftJournal(storage));
+        var model = new DraftViewModel(factory, _ => Task.FromResult<string?>(selected), new DraftJournal(storage), recorder);
         models.Add(model);
         return model;
     }
@@ -246,7 +247,8 @@ public sealed class DraftTests : IDisposable
     {
         if (existing) File.WriteAllText(destination, "EXISTING REPORT: preserve unless an exact replacement is approved.");
         var before = Snapshot();
-        var model = Create(fail => new FixtureClient(fail));
+        var recorder = new RecordingWriter();
+        var model = Create(fail => new FixtureClient(fail), recorder);
         Assert.False(model.ActionCommand.CanExecute(null));
         await model.SelectCommand.ExecuteAsync(null);
         Assert.Equal(DraftState.Ready, model.State);
@@ -262,12 +264,163 @@ public sealed class DraftTests : IDisposable
             Open question: Who will review the guide?
             Open question: Is a rehearsal needed?
             """.ReplaceLineEndings("\n"), model.Draft);
-        var reopened = Create(_ => throw new InvalidOperationException());
+        Assert.Equal(!existing, model.ApproveCommand.CanExecute(null));
+        Assert.True(model.DenyCommand.CanExecute(null));
+        if (existing) await model.ApproveCommand.ExecuteAsync(null);
+        var reopened = Create(_ => throw new InvalidOperationException(), recorder);
         await reopened.RecoverAsync();
         Assert.Equal(DraftState.Pending, reopened.State);
         Assert.Equal(model.RunDetails, reopened.RunDetails);
         Assert.Equal(model.Draft, reopened.Draft);
         Assert.False(reopened.ActionCommand.CanExecute(null));
+        Assert.False(reopened.ApproveCommand.CanExecute(null));
+        await reopened.ApproveCommand.ExecuteAsync(null);
+        Assert.True(reopened.DenyCommand.CanExecute(null));
+        await reopened.DenyCommand.ExecuteAsync(null);
+        Assert.Equal(DraftState.Declined, reopened.State);
+        await model.ApproveCommand.ExecuteAsync(null);
+        Assert.Equal(0, recorder.Count);
+        var denied = Create(_ => throw new InvalidOperationException(), recorder);
+        await denied.RecoverAsync();
+        Assert.Equal(DraftState.Declined, denied.State);
+        Assert.False(denied.ApproveCommand.CanExecute(null));
+        Assert.Equal(before, Snapshot());
+    }
+
+    [NtfsTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FirstDecisionWinsEvenOnReentrantSubmission(bool approve)
+    {
+        var before = Snapshot();
+        var recorder = new RecordingWriter();
+        var model = Create(fail => new FixtureClient(fail), recorder);
+        await model.SelectCommand.ExecuteAsync(null);
+        await model.StartAsync();
+        Assert.True(model.ApproveCommand.CanExecute(null));
+        Assert.Contains(Proposal.FixtureAgent, model.RunDetails);
+        Assert.Contains(selected, model.RunDetails);
+        var reentered = false;
+        model.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName != nameof(model.State) || model.State != DraftState.Deciding) return;
+            Assert.False(model.ApproveCommand.CanExecute(null));
+            Assert.False(model.DenyCommand.CanExecute(null));
+            model.ApproveCommand.Execute(null);
+            model.DenyCommand.Execute(null);
+            reentered = true;
+        };
+        await (approve ? model.ApproveCommand : model.DenyCommand).ExecuteAsync(null);
+        Assert.True(reentered);
+        await model.ApproveCommand.ExecuteAsync(null);
+        await model.DenyCommand.ExecuteAsync(null);
+        Assert.Equal(approve ? DraftState.SimulationEnded : DraftState.Declined, model.State);
+        var reopened = Create(_ => throw new InvalidOperationException(), recorder);
+        await reopened.RecoverAsync();
+        Assert.Equal(model.State, reopened.State);
+        Assert.False(reopened.ApproveCommand.CanExecute(null));
+        Assert.Equal(approve ? 1 : 0, recorder.Count);
+        if (approve)
+        {
+            Assert.Equal(model.Draft, recorder.Last?.Content);
+            Assert.Equal(destination, recorder.Last?.Destination);
+        }
+        Assert.Equal(before, Snapshot());
+    }
+
+    [NtfsTheory]
+    [InlineData("file")]
+    [InlineData("directory")]
+    [InlineData("project")]
+    public async Task ChangedScopeBlocksDecisionAndRetainsPreview(string change)
+    {
+        var recorder = new RecordingWriter();
+        var model = Create(fail => new FixtureClient(fail), recorder);
+        await model.SelectCommand.ExecuteAsync(null);
+        await model.StartAsync();
+        Assert.True(model.ApproveCommand.CanExecute(null));
+        switch (change)
+        {
+            case "file": File.WriteAllText(Path.Combine(selected, "Weekly-Report.md"), "preserve"); break;
+            case "directory": Directory.CreateDirectory(destination); break;
+            case "project":
+                Directory.Move(selected, selected + "-moved");
+                Directory.CreateDirectory(selected);
+                break;
+        }
+        var before = Snapshot();
+        await model.ApproveCommand.ExecuteAsync(null);
+        Assert.False(model.ApproveCommand.CanExecute(null));
+        Assert.True(model.DenyCommand.CanExecute(null));
+        Assert.Equal(DraftState.Pending, model.State);
+        Assert.Equal(model.Draft, (await new DraftJournal(storage).RecoverAsync(default))?.Draft);
+        Assert.Equal(0, recorder.Count);
+        Assert.Equal(before, Snapshot());
+    }
+
+    [NtfsFact]
+    public async Task EditedJournalDraftCannotUseTheDisplayedApproval()
+    {
+        var recorder = new RecordingWriter();
+        var model = Create(fail => new FixtureClient(fail), recorder);
+        await model.SelectCommand.ExecuteAsync(null);
+        await model.StartAsync();
+        Assert.True(model.ApproveCommand.CanExecute(null));
+        var before = Snapshot();
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(storage, "drafts.sqlite"), Pooling = false
+        }.ToString()))
+        {
+            db.Open();
+            using var edit = db.CreateCommand();
+            edit.CommandText = "UPDATE summaries SET draft = draft || ' '";
+            Assert.Equal(1, edit.ExecuteNonQuery());
+        }
+        await model.ApproveCommand.ExecuteAsync(null);
+        Assert.Equal(DraftState.InvalidTransition, model.State);
+        Assert.Equal(0, recorder.Count);
+        Assert.Equal(RunEvent.Pending, (await new DraftJournal(storage).RecoverAsync(default))?.Last);
+        Assert.Equal(before, Snapshot());
+    }
+
+    [NtfsFact]
+    public void RecorderRejectsSubstitutionAndConsumesEveryAttempt()
+    {
+        var commits = 0;
+        void Commit() => commits++;
+        using var grant = ReportGrant.ForFolder(selected, default);
+        var run = new DraftRun(Guid.NewGuid(), destination, [RunEvent.Drafting, RunEvent.Pending], "exact\r\n");
+        var proposal = Proposal.For(run, grant, TargetState.Absent);
+        var recorder = new RecordingWriter();
+        var before = Snapshot();
+        Proposal[] substitutions =
+        [
+            proposal with { Agent = "another" }, proposal with { Project = "another" },
+            proposal with { Selection = Guid.NewGuid() }, proposal with { Destination = decoy },
+            proposal with { Content = "exact\n" }, proposal with { Run = Guid.NewGuid() },
+            proposal with { Operation = (ReportOperation)99 }, proposal with { Target = TargetState.Exists }
+        ];
+        foreach (var changed in substitutions)
+        {
+            var rejected = new ExactApproval(proposal, grant);
+            Assert.Throws<InvalidTransitionException>(() => recorder.Record(rejected, changed, run, default, Commit));
+            Assert.Throws<InvalidTransitionException>(() => recorder.Record(rejected, proposal, run, default, Commit));
+            Assert.Throws<InvalidTransitionException>(() =>
+                recorder.Record(new ExactApproval(changed, grant), changed, run, default, Commit));
+        }
+        Assert.Throws<InvalidTransitionException>(() => recorder.Record(new ExactApproval(proposal, grant),
+            proposal, run with { Draft = "changed" }, default, Commit));
+        Assert.Throws<OperationCanceledException>(() => recorder.Record(new ExactApproval(proposal, grant),
+            proposal, run, new CancellationToken(true), Commit));
+        Assert.Equal(0, commits);
+        Assert.Equal(0, recorder.Count);
+        var approved = new ExactApproval(proposal, grant);
+        recorder.Record(approved, proposal, run, default, Commit);
+        Assert.Throws<InvalidTransitionException>(() => recorder.Record(approved, proposal, run, default, Commit));
+        Assert.Equal(1, commits);
+        Assert.Equal(1, recorder.Count);
+        Assert.Equal(proposal, recorder.Last);
         Assert.Equal(before, Snapshot());
     }
 

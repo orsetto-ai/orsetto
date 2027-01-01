@@ -10,7 +10,8 @@ public enum DraftState
 {
     Empty, Checking, Invalid, Ready, Waiting, Stopped, Failed, Pending, Interrupted,
     JournalDenied, JournalFailed, InvalidTransition, Recovering,
-    Denied, Missing, Unreadable, EmptyNote, TooLarge, Moved, Unsupported
+    Denied, Missing, Unreadable, EmptyNote, TooLarge, Moved, Unsupported,
+    Deciding, Declined, SimulationEnded
 }
 
 public sealed class DraftViewModel : ObservableObject, IDisposable
@@ -18,6 +19,10 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     private static readonly ResourceManager Resources = new("Desktop.Messages", typeof(DraftViewModel).Assembly);
     private readonly Func<bool, IChatClient> createClient;
     private readonly DraftJournal journal;
+    private readonly RecordingWriter recorder;
+    private Proposal? preview;
+    private int deciding;
+    private bool disposed;
     private string? destination;
     private ReportGrant? grant;
     private DraftRun? run;
@@ -27,9 +32,12 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     private string draft = "";
 
     internal DraftViewModel(Func<bool, IChatClient> createClient, Func<string, Task<string?>> pickFolder,
-        DraftJournal journal)
+        DraftJournal journal, RecordingWriter? recorder = null)
     {
         this.journal = journal;
+        this.recorder = recorder ?? new RecordingWriter();
+        ApproveCommand = new AsyncRelayCommand(() => DecideAsync(true), () => CanApprove);
+        DenyCommand = new AsyncRelayCommand(() => DecideAsync(false), () => CanDeny);
         this.createClient = createClient;
         SelectCommand = new AsyncRelayCommand(() => SelectAsync(pickFolder), () => CanConfigure);
         ActionCommand = new AsyncRelayCommand(ToggleAsync, () => destination is not null &&
@@ -39,6 +47,15 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand ActionCommand { get; }
     public AsyncRelayCommand SelectCommand { get; }
+    /// <summary>Check this proposal once, without writing a file.</summary>
+    public AsyncRelayCommand ApproveCommand { get; }
+    /// <summary>Decline the pending request without accessing its destination.</summary>
+    public AsyncRelayCommand DenyCommand { get; }
+    public string ApproveLabel => this["Approve"];
+    public string DenyLabel => this["Deny"];
+    public bool ShowDecision => State is DraftState.Pending or DraftState.Deciding;
+    private bool CanDeny => !disposed && State == DraftState.Pending && run?.Last == RunEvent.Pending;
+    private bool CanApprove => CanDeny && preview?.Target == TargetState.Absent && grant is not null;
     private string this[string key] => Resources.GetString(key) ?? throw new MissingManifestResourceException(key);
     public string Title => this["Title"];
     public string Instructions => this["Instructions"];
@@ -49,10 +66,15 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     {
         DraftState.Stopped when destination is null => "RecoveredStopped",
         DraftState.Failed when destination is null => "RecoveredFailed",
+        DraftState.Pending when preview is null => "RecoveredPending",
+        DraftState.Pending when preview?.Target == TargetState.Exists => "TargetExists",
+        DraftState.Pending when preview?.Target == TargetState.Unverified => "Unverified",
         _ => State.ToString()
     }];
-    public string RunDetails => run is null ? "" : string.Format(this["RunDetails"], run.Id, run.Destination);
-    public bool CanConfigure => State is not (DraftState.Waiting or DraftState.Checking or DraftState.Recovering);
+    public string RunDetails => run is null ? "" : string.Format(this["RunDetails"], run.Id, run.Destination,
+        Proposal.FixtureAgent, Path.GetDirectoryName(run.Destination));
+    public bool CanConfigure => !disposed && State is not (DraftState.Waiting or DraftState.Checking
+        or DraftState.Recovering or DraftState.Deciding);
     public string ActionLabel => this[State switch
     {
         DraftState.Waiting => "Stop",
@@ -70,6 +92,9 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(RunDetails));
             OnPropertyChanged(nameof(CanConfigure));
             OnPropertyChanged(nameof(ActionLabel));
+            OnPropertyChanged(nameof(ShowDecision));
+            ApproveCommand.NotifyCanExecuteChanged();
+            DenyCommand.NotifyCanExecuteChanged();
             ActionCommand.NotifyCanExecuteChanged();
             SelectCommand.NotifyCanExecuteChanged();
         }
@@ -89,6 +114,8 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             {
                 null => DraftState.Empty,
                 RunEvent.Pending => DraftState.Pending,
+                RunEvent.Declined => DraftState.Declined,
+                RunEvent.SimulationEnded => DraftState.SimulationEnded,
                 RunEvent.Stopped => DraftState.Stopped,
                 RunEvent.Failed => DraftState.Failed,
                 _ => DraftState.Interrupted
@@ -135,9 +162,9 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
                 {
                     await Task.Run(() => Fixture.Request(candidate, source.Token), source.Token);
                     source.Token.ThrowIfCancellationRequested();
-                    grant?.Dispose();
+                    ClearGrant();
                     grant = candidate;
-                    destination = Path.Combine(folder, "weekly-report.md");
+                    destination = candidate.Destination;
                     result = DraftState.Ready;
                 }
                 finally
@@ -198,7 +225,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     private Task ToggleAsync()
     {
         if (pending is null) return StartAsync();
-        Stop();
+        if (State == DraftState.Waiting) Stop();
         return Task.CompletedTask;
     }
 
@@ -222,6 +249,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
 
     private void ClearGrant()
     {
+        preview = null;
         grant?.Dispose();
         grant = null;
         destination = null;
@@ -230,8 +258,67 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     /// <summary>Cancel pending work and release the in-memory picker grant.</summary>
     public void Dispose()
     {
+        disposed = true;
         Stop();
         ClearGrant();
+    }
+
+    private async Task DecideAsync(bool approve)
+    {
+        if (Interlocked.CompareExchange(ref deciding, 1, 0) != 0) return;
+        try
+        {
+            if (pending is not null || !CanDeny || run is not { } current || (approve && !CanApprove)) return;
+            using var source = new CancellationTokenSource();
+            pending = source;
+            State = DraftState.Deciding;
+            DraftState result;
+            try
+            {
+                ExactApproval? approval = null;
+                if (approve)
+                {
+                    if (preview is null || grant is null || preview.Content != Draft)
+                        throw new InvalidTransitionException();
+                    approval = new ExactApproval(preview, grant);
+                }
+                run = await journal.DecideAsync(current, approval, recorder, source.Token);
+                result = approve ? DraftState.SimulationEnded : DraftState.Declined;
+            }
+            catch (Exception ex) when (ex is NoteException or TargetExistsException or OperationCanceledException)
+            {
+                if (preview is not null)
+                    preview = preview with { Target = ex is TargetExistsException ? TargetState.Exists : TargetState.Unverified };
+                result = DraftState.Pending;
+            }
+            catch (Exception ex) when (ex is JournalException or InvalidTransitionException or UnauthorizedAccessException)
+            {
+                result = JournalError(ex);
+            }
+            finally
+            {
+                pending = null;
+                grant?.Dispose();
+                grant = null;
+                destination = null;
+            }
+            State = result;
+        }
+        finally
+        {
+            Volatile.Write(ref deciding, 0);
+        }
+    }
+
+    private static TargetState Probe(ReportGrant selection, CancellationToken token)
+    {
+        try
+        {
+            selection.CheckCreate(token);
+            return TargetState.Absent;
+        }
+        catch (TargetExistsException) { return TargetState.Exists; }
+        catch (NoteException) { return TargetState.Unverified; }
     }
 
     public async Task StartAsync()
@@ -251,8 +338,15 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             try
             {
                 var text = await Task.Run(() => GenerateAsync(selection, fail, source.Token), source.Token);
+                var target = await Task.Run(() => Probe(selection, source.Token), source.Token);
                 run = await journal.FinishAsync(run.Id, RunEvent.Pending, text, source.Token);
-                ClearGrant();
+                preview = Proposal.For(run, selection, target);
+                if (target != TargetState.Absent)
+                {
+                    selection.Dispose();
+                    grant = null;
+                    destination = null;
+                }
                 Draft = text;
                 result = DraftState.Pending;
             }

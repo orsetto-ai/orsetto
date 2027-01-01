@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Desktop;
 
-internal enum RunEvent { Drafting, Stopped, Failed, Pending }
+internal enum RunEvent { Drafting, Stopped, Failed, Pending, Declined, SimulationEnded }
 
 internal sealed record DraftRun(Guid Id, string Destination, IReadOnlyList<RunEvent> Events, string? Draft)
 {
@@ -73,6 +73,30 @@ internal sealed class DraftJournal(string directory)
             return run with { Events = [RunEvent.Drafting, next], Draft = draft };
         }, token);
 
+    internal Task<DraftRun> DecideAsync(DraftRun preview, ExactApproval? approval, RecordingWriter recorder,
+        CancellationToken token, Action? beforeCommit = null) =>
+        ExecuteTransactionAsync((command, commit) =>
+        {
+            var current = ReadLatest(command);
+            if (current is not { Last: RunEvent.Pending } || current.Id != preview.Id ||
+                current.Destination != preview.Destination || current.Draft != preview.Draft)
+                throw new InvalidTransitionException();
+
+            var outcome = approval is null ? RunEvent.Declined : RunEvent.SimulationEnded;
+            command.CommandText = "INSERT INTO events(run, sequence, state) VALUES ($id, 3, $state)";
+            command.Parameters.AddWithValue("$id", current.Id.ToString());
+            command.Parameters.AddWithValue("$state", outcome.ToString());
+            command.ExecuteNonQuery();
+            var decided = current with { Events = [.. current.Events, outcome] };
+            // The recorder validates under the same transaction as ReadLatest.
+            // Publish only if SQLite accepts the decision.
+            if (approval is null)
+                commit();
+            else
+                recorder.Record(approval, approval.Requested, current, token, commit);
+            return decided;
+        }, token, beforeCommit: beforeCommit);
+
     private static bool ValidOutcome(RunEvent next, string? draft) => next switch
     {
         RunEvent.Pending => !string.IsNullOrWhiteSpace(draft),
@@ -102,18 +126,34 @@ internal sealed class DraftJournal(string directory)
             return new DraftRun(id, destination, [RunEvent.Drafting], null);
         }
         if (reader.GetInt64(2) != 2 || !Enum.TryParse<RunEvent>(reader.GetString(3), out var last) ||
-            last.ToString() != reader.GetString(3) || !ValidOutcome(last, draft) || reader.Read())
+            last.ToString() != reader.GetString(3) || !ValidOutcome(last, draft))
             throw new InvalidTransitionException();
-        return new DraftRun(id, destination, [RunEvent.Drafting, last], draft);
+        var run = new DraftRun(id, destination, [RunEvent.Drafting, last], draft);
+        if (!reader.Read()) return run;
+        if (last != RunEvent.Pending || reader.GetInt64(2) != 3 ||
+            !Enum.TryParse<RunEvent>(reader.GetString(3), out var decision) ||
+            decision is not (RunEvent.Declined or RunEvent.SimulationEnded) ||
+            decision.ToString() != reader.GetString(3) || reader.Read())
+            throw new InvalidTransitionException();
+        return run with { Events = [.. run.Events, decision] };
     }
 
     // Microsoft.Data.Sqlite performs synchronous I/O even through its async APIs.
     private Task<T> ExecuteAsync<T>(Func<SqliteCommand, T> operation, CancellationToken token, bool create = false) =>
+        ExecuteTransactionAsync((command, commit) =>
+        {
+            var result = operation(command);
+            commit();
+            return result;
+        }, token, create);
+
+    private Task<T> ExecuteTransactionAsync<T>(Func<SqliteCommand, Action, T> operation,
+        CancellationToken token, bool create = false, Action? beforeCommit = null) =>
         Task.Run(() =>
         {
             try
             {
-                return Execute(operation, token, create);
+                return Execute(operation, token, create, beforeCommit);
             }
             catch (Exception ex) when (ex is SqliteException or IOException or NotSupportedException)
             {
@@ -121,7 +161,8 @@ internal sealed class DraftJournal(string directory)
             }
         }, token);
 
-    private T Execute<T>(Func<SqliteCommand, T> operation, CancellationToken token, bool create)
+    private T Execute<T>(Func<SqliteCommand, Action, T> operation, CancellationToken token, bool create,
+        Action? beforeCommit)
     {
         if (!Path.IsPathFullyQualified(directory)) throw new UnauthorizedAccessException();
         if (create) Directory.CreateDirectory(directory);
@@ -145,9 +186,11 @@ internal sealed class DraftJournal(string directory)
         using var command = db.CreateCommand();
         command.Transaction = transaction;
         token.ThrowIfCancellationRequested();
-        var result = operation(command);
-        token.ThrowIfCancellationRequested();
-        transaction.Commit();
-        return result;
+        return operation(command, () =>
+        {
+            beforeCommit?.Invoke();
+            token.ThrowIfCancellationRequested();
+            transaction.Commit();
+        });
     }
 }
