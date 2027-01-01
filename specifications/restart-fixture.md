@@ -117,6 +117,17 @@ The process tests pause a child after intent before creation and after binding b
 
 **#33 remains incomplete:** acknowledgment ends review without resolving the effect. It does not provide the independent evidence needed for positive reconciliation.
 
+An isolated Windows NTFS test explores a narrower continuity mechanism. A trusted test parent
+duplicates a synthetic child's directory and exclusive create handles with `PROCESS_DUP_HANDLE`
+after the child flushes, then terminates and waits for it. While the duplicates remain open, the
+test checks handle identities and bytes, metadata-only `CreateFileW` opens, and rejection of a
+fresh data read and renames. An invalid handle cannot be duplicated. After the observer closes
+its handles, an identical replacement can be created. This is not a report-writer checkpoint:
+the fixture uses path-based `CreateFileW` metadata inspection, not the writer's handle-relative
+scope walk, and it does not reconcile a journal or record a receipt. The experiment neither
+establishes normal application continuity nor counts independent system-wide accesses. Losing
+the observer leaves the existing review-only recovery unchanged.
+
 The Windows NTFS Release tests kill a child before create (zero creates), after flush, after binding and after receipt (one create each). Only the last case retains a receipt. The parent counts successful create callbacks over a pipe and checks two reopens. Tests attempt edits and renames while the handle is held, then delete and recreate identical bytes after interruption without assuming that NTFS reused an ID. A separate matching comparison with the original file proves that a match alone does not promote an intent. Counts cover this writer, **not** independent system-wide access observation.
 
 This assumes a trusted disposable journal and local NTFS volume. It cannot detect edits subsequently undone, defend against journal forgery or cloned volumes, or guarantee power-loss durability. A crash can leave an empty or partial file. Other filesystems, macOS and Linux remain unsupported for writes and reconciliation.

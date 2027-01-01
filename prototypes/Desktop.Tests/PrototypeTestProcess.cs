@@ -4,6 +4,11 @@ internal static class PrototypeTestProcess
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["handle-continuity", var fixture])
+        {
+            HandleContinuityTests.RunChild(fixture);
+            return;
+        }
         if (args is ["conversation-owner", var ownerDirectory])
         {
             using var host = new ConversationHost(ownerDirectory);
