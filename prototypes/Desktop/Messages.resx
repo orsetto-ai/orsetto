@@ -5,7 +5,7 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="Title" xml:space="preserve"><value>Weekly report · Offline prototype</value></data>
-  <data name="Instructions" xml:space="preserve"><value>Choose a local NTFS folder on Windows with synthetic meeting-one.md and meeting-two.md (UTF-8, up to 512 bytes each). We check whether weekly-report.md exists without reading its contents. Run history, paths and drafts stay in local app data. Only the latest run reopens. No report will be written.</value></data>
+  <data name="Instructions" xml:space="preserve"><value>Choose a disposable local NTFS folder on Windows with synthetic meeting-one.md and meeting-two.md (UTF-8, up to 512 bytes each). Approval creates weekly-report.md and reads it back. Existing reports are never replaced. History, paths, drafts and write evidence stay in local app data. Only the latest run reopens.</value></data>
   <data name="Select" xml:space="preserve"><value>Choose fixture folder</value></data>
   <data name="Simulate" xml:space="preserve"><value>Simulate an unavailable local client</value></data>
   <data name="Preview" xml:space="preserve"><value>Draft preview · weekly-report.md (read-only)</value></data>
@@ -24,14 +24,24 @@
   <data name="Stopped" xml:space="preserve"><value>Stopped. The partial draft was discarded. You can restart.</value></data>
   <data name="Failed" xml:space="preserve"><value>Draft failed. Check local client availability or turn off failure simulation and restart. No online service was used.</value></data>
   <data name="RunDetails" xml:space="preserve"><value>Agent: {2} (simulated)&#10;Project: {3}&#10;Proposed action: Create a new report&#10;Destination: {1}&#10;Run: {0}</value></data>
-  <data name="Pending" xml:space="preserve"><value>Pending review. No report exists at the proposed destination. Approval checks this draft once and writes nothing.</value></data>
+  <data name="Pending" xml:space="preserve"><value>Pending review. Approve only to create this exact draft as a new UTF-8 report at the displayed destination.</value></data>
   <data name="RecoveredPending" xml:space="preserve"><value>Pending review. No folder access was restored. Deny this proposal or select the folder and start a new draft to verify it again.</value></data>
   <data name="TargetExists" xml:space="preserve"><value>The destination already exists. Replacement is not allowed. Deny this proposal or choose another folder.</value></data>
   <data name="Unverified" xml:space="preserve"><value>Could not verify the folder or destination. No report was written. Deny this proposal or choose the folder again and start a new draft.</value></data>
   <data name="Deciding" xml:space="preserve"><value>Checking this review…</value></data>
   <data name="Declined" xml:space="preserve"><value>You denied this proposal. No report was written.</value></data>
   <data name="SimulationEnded" xml:space="preserve"><value>Simulation complete. This review is closed. No report was written.</value></data>
-  <data name="Approve" xml:space="preserve"><value>Approve simulation once</value></data>
+  <data name="Approve" xml:space="preserve"><value>Approve and create report once</value></data>
+  <data name="Verify" xml:space="preserve"><value>Choose original folder to compare report (read only)</value></data>
+  <data name="ComparisonMatch" xml:space="preserve"><value>The file identity and bytes matched at comparison time. This does not prove who created the file. The report remains unverified. No write will be retried.</value></data>
+  <data name="ComparisonMismatch" xml:space="preserve"><value>The recorded folder, file or contents did not match or were missing. This does not establish the report’s origin. No write will be retried.</value></data>
+  <data name="ComparisonUnavailable" xml:space="preserve"><value>Comparison unavailable. The evidence or file could not be checked. The report remains unverified. No write will be retried.</value></data>
+  <data name="UnresolvedWarning" xml:space="preserve"><value>The report may be missing, incomplete or changed. Closing this review is final. It will not verify, retry or delete the report.</value></data>
+  <data name="AcknowledgeUnresolved" xml:space="preserve"><value>I understand this write is unverified. Close this run as unresolved and allow a new run without changing the report.</value></data>
+  <data name="Acknowledging" xml:space="preserve"><value>Recording the acknowledgment in the local journal…</value></data>
+  <data name="ClosedUnresolved" xml:space="preserve"><value>Closed as unresolved. This acknowledgment did not verify, approve, retry or delete the report. You can start a new run.</value></data>
+  <data name="ReviewWrite" xml:space="preserve"><value>Review required. The current report is unverified. Select the original folder to check the file and its contents. If verification fails, inspect the fixture manually. No write will be retried.</value></data>
+  <data name="Verified" xml:space="preserve"><value>Saved. Verified receipt for this run: the created file and its exact contents matched the reviewed report.</value></data>
   <data name="Deny" xml:space="preserve"><value>Deny this proposal</value></data>
   <data name="Recovering" xml:space="preserve"><value>Checking the local draft journal…</value></data>
   <data name="Interrupted" xml:space="preserve"><value>The previous run ended without a pending draft. Choose the fixture again to start a new run.</value></data>
@@ -39,7 +49,7 @@
   <data name="RecoveredStopped" xml:space="preserve"><value>The previous draft was stopped. Choose the fixture again to start a new run.</value></data>
   <data name="JournalDenied" xml:space="preserve"><value>Access to the local draft journal was denied. Check app data permissions and reopen the prototype.</value></data>
   <data name="JournalFailed" xml:space="preserve"><value>Cannot verify the local draft journal. Check disk space and close other instances before reopening.</value></data>
-  <data name="InvalidTransition" xml:space="preserve"><value>The run history is inconsistent or changed elsewhere. Reopen the prototype to check the latest run. No report was written.</value></data>
+  <data name="InvalidTransition" xml:space="preserve"><value>The run history is inconsistent or changed elsewhere. Reopen the prototype to check the latest run.</value></data>
   <data name="Start" xml:space="preserve"><value>Start draft</value></data>
   <data name="Stop" xml:space="preserve"><value>Stop drafting</value></data>
   <data name="Restart" xml:space="preserve"><value>Restart draft</value></data>

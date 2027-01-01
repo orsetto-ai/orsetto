@@ -37,7 +37,7 @@ internal sealed class ReportGrant : IDisposable
 
     // Only a metadata probe, never a reservation. Keep the verified directory
     // chain open through the in-memory observation. Not safe for a real create.
-    internal void CheckCreate(CancellationToken token, Action? observe = null)
+    internal void CheckCreate(CancellationToken token, Action<string>? observe = null)
     {
         if (singleName is not null) throw new NoteException(ReadFailure.Denied);
         using var scope = new NtfsScope();
@@ -45,7 +45,75 @@ internal sealed class ReportGrant : IDisposable
         CheckSelection(root, token);
         scope.RequireAbsent(root, Path.GetFileName(Destination));
         token.ThrowIfCancellationRequested();
-        observe?.Invoke();
+        observe?.Invoke(NtfsScope.Identity(root));
+    }
+
+    internal void SaveNew(string parentId, Proposal proposal, RecordingWriter recorder,
+        CancellationToken token, Action<string> bind, Action<string> receipt)
+    {
+        if (proposal.Selection != SelectionId || proposal.Project != folder || proposal.Destination != Destination ||
+            proposal.Operation != ReportOperation.Create || proposal.Target != TargetState.Absent)
+            throw new NoteException(ReadFailure.Denied);
+        using var scope = new NtfsScope();
+        var root = scope.OpenFolder(folder, token);
+        CheckProject(root, parentId, token);
+        token.ThrowIfCancellationRequested();
+        var file = scope.CreateReport(root);
+        recorder.Created(proposal);
+        token.ThrowIfCancellationRequested();
+        var expected = Utf8.GetBytes(proposal.Content);
+        RandomAccess.Write(file, expected, 0);
+        RandomAccess.FlushToDisk(file);
+        recorder.Checkpoint(WritePoint.Flushed);
+        NtfsScope.CheckFile(file);
+        var identity = NtfsScope.Identity(file);
+        bind(identity);
+        recorder.Checkpoint(WritePoint.Saved);
+        CheckProject(root, parentId, token);
+        VerifyBytes(file, identity, expected, token);
+        receipt(identity);
+        recorder.Checkpoint(WritePoint.Receipt);
+    }
+
+    internal void CompareReport(string parentId, string fileId, string draft, CancellationToken token)
+    {
+        using var scope = new NtfsScope();
+        var root = scope.OpenFolder(folder, token);
+        CheckProject(root, parentId, token);
+        var file = scope.Open(root, "weekly-report.md", directory: false);
+        VerifyBytes(file, fileId, Utf8.GetBytes(draft), token);
+    }
+
+    private static void VerifyBytes(SafeFileHandle file, string fileId, byte[] expected, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (NtfsScope.Identity(file) != fileId || RandomAccess.GetLength(file) != expected.Length)
+            throw new NoteException(ReadFailure.Invalid);
+        var bytes = new byte[expected.Length];
+        ReadFully(bytes, (buffer, offset) => RandomAccess.Read(file, buffer, offset), token);
+        if (!bytes.AsSpan().SequenceEqual(expected))
+            throw new NoteException(ReadFailure.Invalid);
+        NtfsScope.CheckFile(file);
+    }
+
+    internal static void ReadFully(Span<byte> bytes, Func<Span<byte>, int, int> read, CancellationToken token)
+    {
+        int offset = 0;
+        while (offset < bytes.Length)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = read(bytes[offset..], offset);
+            if (count == 0) throw new NoteException(ReadFailure.Unreadable);
+            offset += count;
+        }
+        token.ThrowIfCancellationRequested();
+    }
+
+    private void CheckProject(SafeFileHandle root, string parentId, CancellationToken token)
+    {
+        if (singleName is not null) throw new NoteException(ReadFailure.Denied);
+        CheckSelection(root, token);
+        if (NtfsScope.Identity(root) != parentId) throw new NoteException(ReadFailure.Moved);
     }
 
     internal static ReportGrant ForFile(string path, CancellationToken token)
@@ -119,14 +187,7 @@ internal sealed class ReportGrant : IDisposable
             if (size > Limit) throw new NoteException(ReadFailure.TooLarge);
             if (size == 0) throw new NoteException(ReadFailure.EmptyNote);
             Span<byte> bytes = stackalloc byte[(int)size];
-            int offset = 0;
-            while (offset < size)
-            {
-                token.ThrowIfCancellationRequested();
-                int count = RandomAccess.Read(file, bytes[offset..], offset);
-                if (count == 0) throw new NoteException(ReadFailure.Unreadable);
-                offset += count;
-            }
+            ReadFully(bytes, (buffer, offset) => RandomAccess.Read(file, buffer, offset), token);
             NtfsScope.CheckFile(file);
             var text = Utf8.GetString(bytes);
             if (text.Contains('\0')) throw new NoteException(ReadFailure.Invalid);
@@ -217,6 +278,24 @@ file sealed class NtfsScope : IDisposable
         throw new NoteException(ReadFailure.Denied);
     }
 
+    internal SafeFileHandle CreateReport(SafeFileHandle parent)
+    {
+        const uint readAttributes = 0x80, readData = 1, writeData = 2, synchronize = 0x100000;
+        const uint openReparsePoint = 0x200000, synchronous = 0x20, fileOnly = 0x40;
+        int status = OpenNative(parent, "weekly-report.md", readAttributes | readData | writeData | synchronize,
+            FileShare.None, openReparsePoint | synchronous | fileOnly, out var handle,
+            ignoreCase: true, create: true);
+        handles.Add(handle);
+        if (status != 0 || handle.IsInvalid) throw new NoteException(ReadFailure.Denied);
+        return handle;
+    }
+
+    internal static string Identity(SafeFileHandle handle)
+    {
+        var info = Inspect(handle);
+        return $"{info.Volume:X8}:{info.High:X8}{info.Low:X8}";
+    }
+
     private static FileInfoNative Inspect(SafeFileHandle handle)
     {
         if (!GetFileInformationByHandle(handle, out var info))
@@ -251,7 +330,7 @@ file sealed class NtfsScope : IDisposable
     }
 
     private static unsafe int OpenNative(SafeFileHandle? parent, string name, uint access,
-        FileShare share, uint options, out SafeFileHandle handle, bool ignoreCase = false)
+        FileShare share, uint options, out SafeFileHandle handle, bool ignoreCase = false, bool create = false)
     {
         fixed (char* buffer = name)
         {
@@ -262,7 +341,10 @@ file sealed class NtfsScope : IDisposable
                 Length = sizeof(ObjectAttributes), Parent = parent?.DangerousGetHandle() ?? 0,
                 Name = (nint)(&text), Flags = ignoreCase ? 0x1040u : 0x1000u // OBJ_DONT_REPARSE | optional OBJ_CASE_INSENSITIVE
             };
-            int status = NtOpenFile(out handle, access, ref attributes, out _, share, options);
+            const uint fileCreate = 2;
+            int status = create
+                ? NtCreateFile(out handle, access, ref attributes, out _, 0, 0, share, fileCreate, options, 0, 0)
+                : NtOpenFile(out handle, access, ref attributes, out _, share, options);
             GC.KeepAlive(parent);
             return status;
         }
@@ -288,6 +370,10 @@ file sealed class NtfsScope : IDisposable
         public uint Volume, SizeHigh, SizeLow, Links, High, Low;
     }
 
+    [DllImport("ntdll.dll")]
+    private static extern int NtCreateFile(out SafeFileHandle handle, uint access,
+        ref ObjectAttributes attributes, out IoStatus status, nint size, uint flags, FileShare share,
+        uint disposition, uint options, nint extendedAttributes, uint length);
     [DllImport("ntdll.dll")]
     private static extern int NtOpenFile(out SafeFileHandle handle, uint access,
         ref ObjectAttributes attributes, out IoStatus status, FileShare share, uint options);
