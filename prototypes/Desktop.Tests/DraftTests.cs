@@ -6,16 +6,20 @@ namespace Desktop.Tests;
 
 public sealed class DraftTests : IDisposable
 {
-    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory();
+    private readonly DirectoryInfo root = Directory.CreateDirectory(Path.GetFullPath(Guid.NewGuid().ToString("N")));
+    private readonly DirectoryInfo fixture;
+    private readonly string storage;
     private readonly string selected;
     private readonly string destination;
     private readonly string decoy;
 
     public DraftTests()
     {
-        selected = root.CreateSubdirectory("selected").FullName;
+        storage = Path.Combine(root.FullName, "journal");
+        fixture = root.CreateSubdirectory("fixture");
+        selected = fixture.CreateSubdirectory("selected").FullName;
         destination = Path.Combine(selected, "weekly-report.md");
-        decoy = Path.Combine(root.CreateSubdirectory("outside").FullName, "decoy.md");
+        decoy = Path.Combine(fixture.CreateSubdirectory("outside").FullName, "decoy.md");
         File.WriteAllText(decoy, "OUTSIDE-FOLDER DECOY: preserve this file unchanged.");
         File.WriteAllText(Path.Combine(selected, "meeting-one.md"), Fixture.First);
         File.WriteAllText(Path.Combine(selected, "meeting-two.md"), Fixture.Second);
@@ -24,10 +28,10 @@ public sealed class DraftTests : IDisposable
     public void Dispose() => root.Delete(true);
 
     private DraftViewModel Create(Func<bool, IChatClient> factory) =>
-        new(factory, _ => Task.FromResult<string?>(selected));
+        new(factory, _ => Task.FromResult<string?>(selected), new DraftJournal(storage));
 
     private Dictionary<string, string> Snapshot() =>
-        Directory.GetFiles(root.FullName, "*", SearchOption.AllDirectories)
+        Directory.GetFiles(fixture.FullName, "*", SearchOption.AllDirectories)
             .ToDictionary(path => path, File.ReadAllText);
 
     [Theory]
@@ -42,7 +46,8 @@ public sealed class DraftTests : IDisposable
         await model.SelectCommand.ExecuteAsync(null);
         Assert.Equal(DraftState.Ready, model.State);
         await model.StartAsync();
-        Assert.Equal(DraftState.Complete, model.State);
+        Assert.Equal(DraftState.Pending, model.State);
+        Assert.Contains(destination, model.RunDetails);
         Assert.Equal("""
             Decisions
             The team decided to publish the guide on Friday.
@@ -52,6 +57,12 @@ public sealed class DraftTests : IDisposable
             Open question: Who will review the guide?
             Open question: Is a rehearsal needed?
             """.ReplaceLineEndings("\n"), model.Draft);
+        var reopened = Create(_ => throw new InvalidOperationException());
+        await reopened.RecoverAsync();
+        Assert.Equal(DraftState.Pending, reopened.State);
+        Assert.Equal(model.RunDetails, reopened.RunDetails);
+        Assert.Equal(model.Draft, reopened.Draft);
+        Assert.False(reopened.ActionCommand.CanExecute(null));
         Assert.Equal(before, Snapshot());
     }
 
@@ -71,7 +82,7 @@ public sealed class DraftTests : IDisposable
     {
         var before = Snapshot();
         var model = new DraftViewModel(_ => throw new InvalidOperationException(),
-            _ => throw new UnauthorizedAccessException());
+            _ => throw new UnauthorizedAccessException(), new DraftJournal(storage));
 
         await model.SelectCommand.ExecuteAsync(null);
 
@@ -99,16 +110,71 @@ public sealed class DraftTests : IDisposable
         await run.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(probe.Disposed);
         Assert.Equal(DraftState.Stopped, model.State);
+        Assert.Equal(RunEvent.Stopped, (await new DraftJournal(storage).RecoverAsync(default))!.Last);
+        var reopened = Create(_ => throw new InvalidOperationException());
+        await reopened.RecoverAsync();
+        Assert.Equal(DraftState.Stopped, reopened.State);
+        Assert.False(reopened.ActionCommand.CanExecute(null));
         Assert.Empty(model.Draft);
         model.SimulateFailure = true;
         await model.StartAsync();
         Assert.Equal(DraftState.Failed, model.State);
+        Assert.Equal(RunEvent.Failed, (await new DraftJournal(storage).RecoverAsync(default))!.Last);
         Assert.Empty(model.Draft);
         Assert.DoesNotContain(selected, model.Status);
         model.SimulateFailure = false;
         await model.StartAsync();
-        Assert.Equal(DraftState.Complete, model.State);
+        Assert.Equal(DraftState.Pending, model.State);
         Assert.DoesNotContain("partial", model.Draft);
+        Assert.Equal(before, Snapshot());
+    }
+
+    [Fact]
+    public async Task StaleRunFailsVisiblyWithoutChangingNewerRun()
+    {
+        var probe = new BlockingClient();
+        var model = Create(_ => probe);
+        await model.SelectCommand.ExecuteAsync(null);
+        var worker = model.StartAsync();
+        await probe.Streaming.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var journal = new DraftJournal(storage);
+        var newer = await journal.BeginAsync(destination, default);
+        await journal.FinishAsync(newer.Id, RunEvent.Pending, "independent draft", default);
+        model.Stop();
+        await worker;
+        Assert.Equal(DraftState.InvalidTransition, model.State);
+        Assert.DoesNotContain(storage, model.Status);
+        Assert.Empty(model.Draft);
+        var recovered = await journal.RecoverAsync(default);
+        Assert.Equal(newer.Id, recovered!.Id);
+        Assert.Equal("independent draft", recovered.Draft);
+    }
+
+    [Fact]
+    public async Task UnscopedJournalIsDeniedWithoutFallingBackToWorkingDirectory()
+    {
+        var relative = Path.GetFileName(root.FullName) + "-unscoped";
+        var model = new DraftViewModel(_ => throw new InvalidOperationException(),
+            _ => Task.FromResult<string?>(selected), new DraftJournal(relative));
+        await model.SelectCommand.ExecuteAsync(null);
+        await model.StartAsync();
+        Assert.Equal(DraftState.JournalDenied, model.State);
+        Assert.DoesNotContain(relative, model.Status);
+        Assert.False(Directory.Exists(relative));
+        Assert.False(File.Exists(destination));
+    }
+
+    [Fact]
+    public async Task UnavailableJournalBlocksGenerationAndDoesNotExposeStoragePath()
+    {
+        File.WriteAllText(storage, "not a directory");
+        var before = Snapshot();
+        var model = Create(_ => throw new InvalidOperationException());
+        await model.SelectCommand.ExecuteAsync(null);
+        await model.StartAsync();
+        Assert.Equal(DraftState.JournalFailed, model.State);
+        Assert.DoesNotContain(storage, model.Status);
+        Assert.Empty(model.Draft);
         Assert.Equal(before, Snapshot());
     }
 

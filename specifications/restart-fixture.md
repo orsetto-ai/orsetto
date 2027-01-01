@@ -1,6 +1,6 @@
 # Restart-safe report fixture
 
-This is a specification for the disposable proof in [issue #25](https://github.com/orsetto-ai/orsetto/issues/25), not an implemented application or a production test harness. It will use invented data and will not require a model download or access to real files.
+This is a specification for the disposable proof in [issue #25](https://github.com/orsetto-ai/orsetto/issues/25), not a production application. The desktop prototype exercises only the synthetic draft and pending-review portion. It does not require a model download or access to real notes.
 
 ## Fixture
 
@@ -61,6 +61,14 @@ The proof will expose the proposed destination and exact draft before a decision
 
 Pending and denied will preserve the destination's baseline, including the existing report in the variant. For this proof, the existing-file variant will refuse the write and preserve the file; it will not offer replacement. Whether the eventual product offers an explicitly approved replacement remains an open decision. Denied access, changed grants and a resolved target outside the selected folder will produce no write.
 
+## Disposable journal check (#30)
+
+Run `dotnet run --project prototypes/Desktop` from the repository root. Choose `selected` and start drafting. The prototype uses a simulated client. Starting a run creates a local SQLite journal at `Orsetto-Draft-Prototype/drafts.sqlite` under .NET's `LocalApplicationData`, **not** in the project fixture. Use a disposable local account and keep the fixture separate from that app-data directory. The journal retains each run ID, absolute proposed destination, ordered state events and, separately, the exact completed model draft. It stores neither permission nor an approval. Close all instances and remove that dedicated prototype directory after testing.
+
+Restart twice after **Pending review** appears. Compare the run ID, proposed path and preview each time; the app must not reopen the notes, regenerate, approve or write the report. Only the newest run reopens. Starting another run creates a new ID. A run interrupted during drafting has no preview; select the fixture again to start over. Stopped and failed runs also require selection again after relaunch.
+
+From `prototypes/Desktop.Tests`, `dotnet test --configuration Release` runs the Windows-tested SQLite checkpoints. A test process pauses after inserting both the pending event and draft but before commit, or immediately after commit. The test terminates that process and reopens the same database twice. Before commit it expects only `Drafting` and no summary; after commit it expects `Drafting → Pending` and the original text, including line endings. Both cases retain the original ID and destination. These checks do not establish power-loss durability, filesystem access counts, resistance to concurrent path substitution or support for network volumes. macOS, Linux, keyboard focus, assistive technology, translated layouts and scaling still need desktop verification.
+
 ## Planned verification
 
 The proof will need a **test-only**, independently observable record of successful filesystem mutations and reads, keyed by resolved target and retained across the forced restart. Its counting boundary will include creates, replacements and overwrites, including access through alternate paths; fixture setup, observer inspection and cleanup will be excluded. A fault injector or supervisor will stop the process at named checkpoints. The proof must demonstrate that the observer can detect two identical-content writes, an out-of-scope write and an out-of-scope read in disposable calibration cases; final file contents and draft text alone cannot prove those accesses did not occur. The observer and fault injector are requirements for a later proof, not tools that exist today.
@@ -82,4 +90,4 @@ Any second destination mutation is a duplicate even if the final bytes match. An
 
 The intended desktop application will keep durable job transitions and minimum recovery data in local SQLite; pending review will remain pending after restart. The exact write strategy, retained evidence, observer implementation and cross-platform reconciliation mechanism remain to be established in the subsequent proof. The proof will record unsupported platform and filesystem combinations instead of claiming support without testing.
 
-This specification introduces no runtime, model download, user interface or production harness. Later UI work will need accessible keyboard and screen-reader review states and localizable text. The complete proof will need to be exercised on Windows, macOS and Linux, including permission denial and restart; this document alone is not that evidence.
+Approval, denial and destination writes are not part of the journal prototype. The complete proof will need to be exercised on Windows, macOS and Linux, including permission denial and restart; this document alone is not that evidence.

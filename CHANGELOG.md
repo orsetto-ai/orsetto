@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0] - 2027-01-01
+
+This planning pre-release extends the disposable prototype, not a production application.
+
+### Added
+
+- **Pending draft recovery** - The prototype stores the run, destination and completed draft in a local SQLite journal so the same unapproved review reopens after a restart. No report is saved.
+
 ## [0.1.0] - 2027-01-01
 
 This planning pre-release adds a disposable prototype, not a production application.

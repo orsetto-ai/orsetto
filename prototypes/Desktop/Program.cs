@@ -24,7 +24,9 @@ public sealed class App : Application
                     new FolderPickerOpenOptions { Title = title, AllowMultiple = false });
                 using var folder = folders.FirstOrDefault();
                 return folder is null ? null : folder.TryGetLocalPath() ?? throw new NotSupportedException();
-            });
+            }, new DraftJournal(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+                    Environment.SpecialFolderOption.DoNotVerify), "Orsetto-Draft-Prototype")));
             window.DataContext = model;
             desktop.MainWindow = window;
             window.Closed += (_, _) => model.Stop();

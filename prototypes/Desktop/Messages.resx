@@ -5,7 +5,7 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="Title" xml:space="preserve"><value>Weekly report · Offline prototype</value></data>
-  <data name="Instructions" xml:space="preserve"><value>Choose the synthetic folder containing meeting-one.md and meeting-two.md. Only these two notes are checked. The simulated draft stays in memory. No report will be saved.</value></data>
+  <data name="Instructions" xml:space="preserve"><value>Choose the synthetic folder containing meeting-one.md and meeting-two.md. Starting a draft stores its run history, proposed path and preview in local app data. Only the latest run reopens. No report will be written.</value></data>
   <data name="Select" xml:space="preserve"><value>Choose fixture folder</value></data>
   <data name="Simulate" xml:space="preserve"><value>Simulate an unavailable local client</value></data>
   <data name="Preview" xml:space="preserve"><value>Draft preview · weekly-report.md (read-only)</value></data>
@@ -16,7 +16,15 @@
   <data name="Waiting" xml:space="preserve"><value>Waiting for the simulated local client… You can stop drafting.</value></data>
   <data name="Stopped" xml:space="preserve"><value>Stopped. The partial draft was discarded. You can restart.</value></data>
   <data name="Failed" xml:space="preserve"><value>Draft failed. Check local client availability or turn off failure simulation and restart. No online service was used.</value></data>
-  <data name="Complete" xml:space="preserve"><value>Draft ready for review. Nothing was saved.</value></data>
+  <data name="RunDetails" xml:space="preserve"><value>Run: {0}&#10;Proposed destination: {1}</value></data>
+  <data name="Pending" xml:space="preserve"><value>Pending review. This draft has not been approved. No report was written.</value></data>
+  <data name="Recovering" xml:space="preserve"><value>Checking the local draft journal…</value></data>
+  <data name="Interrupted" xml:space="preserve"><value>The previous run ended without a pending draft. Choose the fixture again to start a new run.</value></data>
+  <data name="RecoveredFailed" xml:space="preserve"><value>The previous draft failed. Choose the fixture again to start a new run.</value></data>
+  <data name="RecoveredStopped" xml:space="preserve"><value>The previous draft was stopped. Choose the fixture again to start a new run.</value></data>
+  <data name="JournalDenied" xml:space="preserve"><value>Access to the local draft journal was denied. Check app data permissions and reopen the prototype.</value></data>
+  <data name="JournalFailed" xml:space="preserve"><value>Cannot verify the local draft journal. Check disk space and close other instances before reopening.</value></data>
+  <data name="InvalidTransition" xml:space="preserve"><value>The run history is inconsistent or changed elsewhere. Reopen the prototype to check the latest run. No report was written.</value></data>
   <data name="Start" xml:space="preserve"><value>Start draft</value></data>
   <data name="Stop" xml:space="preserve"><value>Stop drafting</value></data>
   <data name="Restart" xml:space="preserve"><value>Restart draft</value></data>

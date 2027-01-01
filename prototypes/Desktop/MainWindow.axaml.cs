@@ -7,7 +7,21 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Opened += (_, _) => Picker.Focus();
+        Opened += async (_, _) =>
+        {
+            if (DataContext is not DraftViewModel model) return;
+            model.PropertyChanged += (_, change) =>
+            {
+                if (change.PropertyName == nameof(model.Status) && model.State is DraftState.Pending
+                    or DraftState.Interrupted or DraftState.JournalDenied or DraftState.JournalFailed
+                    or DraftState.InvalidTransition)
+                    StatusText.Focus();
+            };
+            await model.RecoverAsync();
+            if (!IsVisible) return;
+            if (model.State == DraftState.Empty) Picker.Focus();
+            else StatusText.Focus();
+        };
         Picker.Click += async (_, _) =>
         {
             if (DataContext is DraftViewModel model)
