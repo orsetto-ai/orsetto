@@ -1,0 +1,24 @@
+name: Repository checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  public-files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check contributor metadata, local links and logos
+        run: |
+          python3 -m venv "$RUNNER_TEMP/checks"
+          source "$RUNNER_TEMP/checks/bin/activate"
+          python -m pip install --only-binary=:all: -r .github/scripts/requirements.txt
+          python .github/scripts/check_repository.py

@@ -1,0 +1,49 @@
+name: Task
+description: Define one reviewable unit of planned work or maintenance.
+title: "[Task] "
+body:
+  - type: markdown
+    attributes:
+      value: Make this handoff self-contained. Include only public context and synthetic examples.
+  - type: input
+    id: parent
+    attributes:
+      label: Parent epic or maintenance rationale
+      description: Link the epic or explain why the work stands alone.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and exclusions
+      description: Describe the result, affected paths or boundaries and what not to change.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and decisions
+      description: Link blocking issues and record decisions needed before assignment, or write "None".
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: List independently observable outcomes, including relevant failure and recovery paths.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: Match each criterion to a command or manual check, expected result and applicable platforms.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Privacy, accessibility and localization impact
+      description: Specify data boundaries, consent, keyboard and assistive access, and translation needs. Explain any exclusions.
+    validations:
+      required: true

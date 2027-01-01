@@ -1,0 +1,4 @@
+markdown-it-py==4.4.0
+mdurl==0.1.2
+Pillow==13.0.0
+PyYAML==6.0.5

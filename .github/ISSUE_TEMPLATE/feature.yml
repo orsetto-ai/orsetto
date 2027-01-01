@@ -1,0 +1,43 @@
+name: Feature
+description: Describe a user need and the outcome you want from Orsetto.
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Use a fictional example. Do not attach personal documents, prompts, credentials or private paths.
+  - type: input
+    id: parent
+    attributes:
+      label: Parent epic
+      description: Link the epic or enter "Needs triage" for a new idea.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: User outcome and scope
+      description: What are you trying to do? Describe one workflow and what can wait.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Describe observable results, including what should happen if the user declines or cancels.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: Give an example scenario and how to tell whether it worked.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Privacy, accessibility and localization impact
+      description: What data or approvals would this need? Note keyboard, screen reader or translation needs, or state what is unknown.
+    validations:
+      required: true

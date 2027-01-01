@@ -1,0 +1,41 @@
+name: Bug
+description: Report a reproducible problem with Orsetto or its public materials.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This report is public. Use invented data and omit private paths, prompts, logs and credentials. For security concerns, follow SECURITY.md instead.
+  - type: input
+    id: parent
+    attributes:
+      label: Parent epic or maintenance context
+      description: Link the epic if known, describe the maintenance need, or enter "Needs triage".
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps and observed behavior
+      description: List the smallest steps, what went wrong and where. Include a public file or revision and OS or locale if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Expected behavior and acceptance criteria
+      description: What should happen instead? Include anything that must remain unchanged.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: How can a contributor confirm the fix using safe example data?
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Privacy, accessibility and localization impact
+      description: Note affected permissions, keyboard or screen reader behavior, or language issues. Do not include sensitive details.
