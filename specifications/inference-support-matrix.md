@@ -1,75 +1,128 @@
 # Embedded inference support matrix
 
-**Status:** Planning evidence for [issue #26](https://github.com/orsetto-ai/orsetto/issues/26), a delivery sub-issue of [epic #6](https://github.com/orsetto-ai/orsetto/issues/6). This document records candidates and evidence gaps; it does not establish product support or report a successful installation.
+**Status:** Planning evidence for [issue #26](https://github.com/orsetto-ai/orsetto/issues/26), a delivery sub-issue of [epic #6](https://github.com/orsetto-ai/orsetto/issues/6). This document records observed evidence and evidence gaps; it does not establish general product support or a minimum system requirement.
 
 ## Candidate decision
 
-The proof will investigate the **Foundry Local C# SDK 2.5.0** with a **.NET 10.0.405 SDK** and the selected **`qwen2.5-0.5b-instruct-generic-cpu:4`** model. These selections are not a verified stack:
+The proof investigates **Microsoft.AI.Foundry.Local 2.5.0** and **Microsoft.AI.Foundry.Local.Runtime 2.5.0** with **.NET 10.0.405** and the model variant **`qwen2.5-0.5b-instruct-generic-cpu:4`**.
 
-- Microsoft publishes `Microsoft.AI.Foundry.Local` 2.5.0 and its `Microsoft.AI.Foundry.Local.Runtime` 2.5.0 dependency. The .NET SDK page lists 10.0.405, but this checkout does not have that SDK installed.
-- Microsoft’s C# tool-calling example resolves `qwen2.5-0.5b`, sets tool choice to `Required`, and handles a returned function call. This demonstrates the alias in an example, not a successful run on this machine or every model variant.
-- Microsoft’s Agent Framework documentation says Foundry Local is **not currently supported in .NET**. The .NET proof therefore still needs an explicit integration decision and evidence; the runtime package alone does not prove an Agent Framework integration.
-
-No model or execution provider was downloaded, and no application code or harness was created.
+- Microsoft publishes the C# SDK and native runtime as 2.5.0 packages. The package metadata and restored proof dependency graph resolved those packages together with `Microsoft.ML.OnnxRuntime` 1.32.0 and `Microsoft.ML.OnnxRuntimeGenAI.Foundry` 0.20.0.
+- .NET 10.0.405 remains the candidate SDK, but it was not installed or used for the local Windows proof. The observed proof used .NET SDK 11.0.101 and .NET runtime 10.0.16.
+- Microsoft’s C# tool-calling guide demonstrates tool calls for a Foundry Local model, and an authorized Windows proof exercised the exact variant and tool-call round trip described below. This is evidence for one native-SDK configuration, not an Agent Framework integration or a cross-platform support claim.
+- Microsoft’s Agent Framework documentation does not currently list .NET Foundry Local integration support. A separate provider decision and integration proof remain required.
+- No weights or runtime were added to the repository.
 
 ## Versions and package evidence
 
 | Item | Candidate / observed value | Evidence and limits |
 |---|---|---|
-| .NET SDK | Candidate **10.0.405** | Listed on the official [.NET 10 download page](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Not installed or tested here. |
-| Local SDK inventory | **9.0.205, 9.0.313, 9.0.321, 11.0.101** | Exact output of `dotnet --list-sdks` in this Windows checkout on 2027-01-01. No 10.x SDK is present. No SDK was installed for this task. |
-| Foundry Local C# SDK | **Microsoft.AI.Foundry.Local 2.5.0** | [NuGet package](https://www.nuget.org/packages/Microsoft.AI.Foundry.Local/2.5.0); package metadata says target frameworks include `net8.0`, `net9.0`, and `.NETStandard2.0`. The package page describes .NET 8.0 or higher compatibility; direct use from a .NET 10 app has not been tested. |
-| Native runtime | **Microsoft.AI.Foundry.Local.Runtime 2.5.0** | [NuGet package metadata](https://api.nuget.org/v3-flatcontainer/microsoft.ai.foundry.local.runtime/2.5.0/microsoft.ai.foundry.local.runtime.nuspec) declares native binaries for Windows x64/ARM64, Linux x64/ARM64 (ARM64 CPU-only), and macOS ARM64. |
-| Runtime dependencies | `Microsoft.ML.OnnxRuntime` **1.32.0**; `Microsoft.ML.OnnxRuntimeGenAI.Foundry` **0.20.0** | Minimum versions declared by the runtime package nuspec; actual resolved versions have not been recorded. |
+| .NET SDK | Candidate **10.0.405** | Listed on the official [.NET 10 download page](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Not installed or tested in the proof. |
+| .NET SDK inventory | **9.0.205, 9.0.313, 9.0.321, 11.0.101** | Exact output of `dotnet --list-sdks` on the observed Windows machine on 2027-01-01. No .NET 10 SDK was present. |
+| Proof runtime | **.NET runtime 10.0.16** | Reported by the disposable probe executable. |
+| Foundry Local C# SDK | **Microsoft.AI.Foundry.Local 2.5.0** | [NuGet package](https://www.nuget.org/packages/Microsoft.AI.Foundry.Local/2.5.0); package metadata includes `net8.0`, `net9.0`, and `.NETStandard2.0` assets. The package was restored successfully by the Windows proof. |
+| Native runtime | **Microsoft.AI.Foundry.Local.Runtime 2.5.0** | Restored by the proof and published with native assets for Windows x64/ARM64, Linux x64/ARM64, and macOS ARM64. |
+| Resolved runtime dependencies | `Microsoft.ML.OnnxRuntime` **1.32.0**; `Microsoft.ML.OnnxRuntimeGenAI.Foundry` **0.20.0** | Recorded in the proof’s resolved dependency graph. |
 | SDK package archive | **749,757 bytes** | Public NuGet HEAD response for the 2.5.0 `.nupkg`; compressed archive size only. |
 | Runtime package archive | **52,629,452 bytes** | Public NuGet HEAD response for the 2.5.0 runtime `.nupkg`; compressed archive size only. |
 
-The SDK project source at the package's recorded repository commit lists these exact `RuntimeIdentifiers`: **`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-arm64`** ([source at commit `b67031d`](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cs/src/Microsoft.AI.Foundry.Local.csproj)). This is package asset evidence, not proof that each OS release or device configuration works.
+The SDK project source at the package-recorded commit lists these runtime identifiers: **`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-arm64`** ([source at commit `b67031d`](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cs/src/Microsoft.AI.Foundry.Local.csproj)). Package assets are not proof that every OS release or device configuration works.
 
 ## Platform and requirements matrix
 
-“Candidate” means that the package publishes a matching native asset. It is not a tested or supported product claim. The 2.5.0 package metadata does not state minimum OS releases, CPU/GPU/NPU models, RAM/VRAM, or a minimum free-disk figure.
+“Candidate” means that 2.5.0 publishes a matching native asset. It is not a tested or supported product claim. The package metadata does not state a minimum OS release, CPU/GPU/NPU model, RAM/VRAM, or free-disk requirement.
 
 | Environment | 2.5.0 package evidence | Installation / inference result |
 |---|---|---|
-| Windows x64 | `win-x64` asset | **Not tested.** Current checkout is Windows, but only SDK inventory was observed; no Foundry runtime install or inference test was performed. |
+| Windows x64 | `win-x64` asset | **Locally restored and exercised on one Windows 11 x64 machine.** This is not a minimum-hardware or cross-device result. |
 | Windows ARM64 | `win-arm64` asset | **Not tested.** Minimum Windows version and hardware requirements remain unspecified. |
 | Linux x64 | `linux-x64` asset | **Not tested.** Distribution/version, driver, and hardware requirements remain unspecified. |
-| Linux ARM64 | `linux-arm64` asset; package explicitly describes it as **CPU-only** | **Not tested.** Minimum OS, processor, memory, and model suitability remain unspecified. |
+| Linux ARM64 | `linux-arm64` asset; package describes it as **CPU-only** | **Not tested.** Minimum OS, processor, memory, and model suitability remain unspecified. |
 | macOS Apple Silicon | `osx-arm64` asset | **Not tested.** Minimum macOS version and hardware/storage requirements remain unspecified. |
-| macOS Intel (x64) | No `osx-x64` asset in the package's RID list | **Unsupported by the 2.5.0 native runtime package.** The .NET SDK itself supports Intel macOS, but that does not supply the missing Foundry runtime asset. |
+| macOS Intel (x64) | No `osx-x64` asset in the package RID list | **Unsupported by the 2.5.0 native runtime package.** The .NET SDK supports Intel macOS, but that does not supply a Foundry runtime asset. |
 
-Microsoft's separate [Windows WinML quickstart](https://learn.microsoft.com/en-us/windows/ai/foundry-local/get-started) requires Windows 11 24H2 or later. It uses the Windows-specific package, so that requirement is not treated as a verified minimum for this cross-platform package.
+Microsoft’s separate [Windows WinML quickstart](https://learn.microsoft.com/en-us/windows/ai/foundry-local/get-started) requires Windows 11 24H2 or later. It uses Windows-specific APIs, so that requirement is not treated as a verified minimum for this cross-platform native package.
 
-### Hardware and storage gaps
+### Hardware and storage
 
-Do not convert package or model sizes into a complete device requirement. The two NuGet archive byte counts above do not represent extracted installation size, model weights, execution providers, caches, or peak working storage. The selected model's catalog-reported file size is recorded below. Foundry’s SDK documentation describes hardware detection and execution-provider downloads, but the reviewed catalog record does not give a minimum hardware or storage profile for this configuration. These values must be measured and recorded in later platform tests rather than guessed.
+Do not convert package or model sizes into a complete device requirement.
+
+The two NuGet archive byte counts do not represent extracted installation size, model weights, execution providers, caches, or peak working storage. The observed Windows proof used an AMD Ryzen 7 2700X CPU, Windows 11 Pro build 26300, and 51,480,219,648 bytes of physical RAM. The model cache occupied 878,097,722 bytes. These are single-machine observations, not minimum RAM or storage requirements.
+
+Peak process working set varied with the executed run:
+
+| Local Windows run | Peak working set |
+|---|---:|
+| Initial text-generation probe | 1,463,529,472 bytes |
+| Tool-call probe | 1,719,783,424 bytes |
+| Tool-call round trip | 1,779,294,208 bytes |
+| Final listener-check round trip | 1,779,556,352 bytes |
+
+The catalog’s `fileSizeBytes` value of 861,939,957 and `vRamFootprintBytes` value of 862,107,904 are not verified minimums for disk, RAM, or VRAM. The package metadata provides no minimum hardware profile.
 
 ## Selected proof model and terms
 
-**Selection:** `qwen2.5-0.5b-instruct-generic-cpu:4`, a CPU ONNX variant using RTN quantization. The public Foundry catalog record identifies it as version `4`, with alias `qwen2.5-0.5b`, `CPUExecutionProvider` and tool calling enabled. It reports `fileSizeBytes` **861,939,957** and `vRamFootprintBytes` **862,107,904**; neither value is a verified minimum for total disk, RAM, or VRAM. The record's resource requirements are empty, and the artifact hash was not established.
+**Selection:** `qwen2.5-0.5b-instruct-generic-cpu:4`, a CPU ONNX variant using RTN quantization. The public Foundry catalog record identifies version `4`, alias `qwen2.5-0.5b`, `CPUExecutionProvider`, and tool calling enabled.
 
-Microsoft’s [C# tool-calling guide](https://learn.microsoft.com/en-us/azure/foundry-local/how-to/how-to-use-tool-calling-with-foundry-local) uses the alias with `ToolChoice.Required`. An alias can select a hardware-appropriate variant, so the proof must verify the resolved ID and version before use rather than assume that the alias selected version 4. The C# acquisition pattern is catalog lookup followed by `model.DownloadAsync()` with user consent. Initial acquisition may require internet access; no model or execution provider was downloaded for this work.
+The public catalog record identifies this variant as a Microsoft ONNX conversion of [`Qwen/Qwen2.5-0.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) and labels it Apache-2.0. It points to the upstream [Qwen license](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/raw/main/LICENSE). Apache-2.0 permits redistribution subject to its conditions. The catalog entry and license link do not independently verify the provenance or complete redistribution notice set for the exact downloaded conversion.
 
-The catalog identifies this version as a Microsoft conversion of [`Qwen/Qwen2.5-0.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct), labels it Apache-2.0, and points to the upstream [license](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/raw/main/LICENSE). Apache-2.0 permits redistribution subject to its conditions, including providing the license, retaining applicable notices, and marking modified files. This is a record of the catalog terms for the selected version, not a license determination for other variants. No weights will be bundled for this proof. Before any redistribution, verify the acquired artifact, current terms and applicable notices; its hash and complete distribution contents remain unverified.
+The downloaded conversion’s model directory contained no license or notice file. Before redistribution, verify the acquired artifact and applicable notices independently. No model weights or notices were added to this repository.
 
-The record was retrieved on 2027-01-01 from the public [Foundry catalog](https://www.foundrylocal.ai/models). Its [catalog client](https://github.com/microsoft/Foundry-Local/blob/main/www/src/routes/models/service.ts) posts to `https://www.foundrylocal.ai/api/models` with the device `cpu`, execution provider `CPUExecutionProvider`, and latest, non-archived Foundry Local model filters. The returned `assetId` was `azureml://registries/azureml/models/qwen2.5-0.5b-instruct-generic-cpu/versions/4`. Catalog results can change; recheck the version and terms when acquiring it.
+The downloaded `model.onnx.data` file was observed with SHA-256 `2B4B7D307030ABC296469752EB246E3D7E0080D9AE5AA429CDA97635967A35AB`. No independently published digest for the variant was verified.
+
+The record was retrieved on 2027-01-01 from the public [Foundry catalog](https://www.foundrylocal.ai/models). Its [catalog client](https://github.com/microsoft/Foundry-Local/blob/main/www/src/routes/models/service.ts) posts to `https://www.foundrylocal.ai/api/models` with CPU and `CPUExecutionProvider` filters. Catalog results can change; recheck the resolved variant and terms before acquisition.
+
+## Windows native-SDK proof
+
+With user authorization, a disposable Windows x64 probe:
+
+1. Restored `Microsoft.AI.Foundry.Local` 2.5.0 and `Microsoft.AI.Foundry.Local.Runtime` 2.5.0.
+2. Resolved the exact catalog variant `qwen2.5-0.5b-instruct-generic-cpu:4`.
+3. Downloaded and loaded the model through the native SDK.
+4. Completed one synthetic text generation and observed nine streamed text updates.
+5. Offered exactly one valid `multiply_numbers` tool call with integer arguments 7 and 6.
+6. Supplied the synthetic tool result 42 in the follow-up and observed the native SDK return 42.
+7. Kept the SDK listener configuration property at `null` before and after inference.
+
+The text-generation run downloaded an initially uncached model and observed 878,097,722 bytes in the model cache. The later tool-call runs used the cached model. These runs used .NET SDK 11.0.101 and runtime 10.0.16, not the candidate .NET 10.0.405 SDK.
+
+This is a native-SDK tool-call round trip, **not** an integration with Microsoft Agent Framework. It is a local process proof, **not** an offline-connectivity test. No network or firewall traffic was disabled or measured by the proof; therefore, it does not establish that inference worked with all network access unavailable.
+
+The SDK process reported no configured listener URL. A separate OS-level sampling run checked listening TCP connections owned by the process 16 times and observed no listeners in all samples. This is sampled evidence for that Windows process run, not a guarantee that every SDK run, optional REST service mode, host service, or package component has no listener or network traffic.
 
 ## Process boundary and port requirement
 
-The C# SDK exposes native in-process inference APIs; the tool-calling guide’s `ChatSession` example does not start a web server. The SDK also offers an **optional** REST/OpenAI-compatible service. That separate service listens on a configured local port. The proposed in-process proof will not enable it, so **no listening port is required** for the native SDK path. A CLI-managed service or REST integration would need a separate design decision and is outside this proof’s no-listener boundary.
+The C# SDK exposes native in-process inference APIs. The optional REST/OpenAI-compatible service is separate and listens on a configured local port. The proposed Orsetto process will use only the native in-process path and must not enable that REST service.
 
-## Verification record and remaining decisions
+The proof did not start the optional REST service and observed no SDK-configured listener URL. This is sufficient evidence against listener use for this native-SDK run, but it does not prove an offline-only system or eliminate every host-level network dependency.
 
-- **Performed:** Read issue #26 and confirmed it is a sub-issue of epic #6; checked official .NET and Foundry documentation, the NuGet 2.5.0 nuspecs and public package HEAD sizes, the SDK source at the package-recorded commit, the public catalog record, and the upstream model card/license. Ran `dotnet --list-sdks` and recorded the exact output above.
-- **Not performed:** No SDK/runtime installation, package restore, model or execution-provider download, inference, tool-call execution, OS compatibility test, storage measurement, or redistribution review of a resolved catalog artifact. No macOS or Linux machine was tested.
-- **Still needed before claiming support:** Confirm the .NET 10.0.405 + Foundry 2.5.0 combination; establish OS baselines and hardware/storage requirements; test each claimed RID on its named OS/device; verify the acquired artifact and notices; and decide how the unsupported .NET Agent Framework integration will be handled without introducing a listener or remote fallback.
+## Verification record
+
+### Issue #26 acceptance evidence
+
+- **Exact package and RID inventory:** Verified for Foundry Local 2.5.0 and its native runtime. The candidate `.NET 10.0.405` is not installed; the observed machine used SDK 11.0.101 and runtime 10.0.16.
+- **Small tool-capable model:** Verified the resolved CPU model variant and its native tool-call round trip. Acquisition, loading, and invocation were exercised on Windows only.
+- **Acquisition and catalog terms:** Verified that the catalog selected exact variant 4 and that catalog terms are labeled Apache-2.0. The acquired directory lacked license/notice files, and independent redistribution verification remains necessary.
+- **Tested versus untested configurations:** Verified only one Windows x64 configuration. Windows ARM64, Linux x64, Linux ARM64, and macOS Apple Silicon remain untested. macOS Intel is unsupported by the package’s missing `osx-x64` asset.
+- **Hardware and storage:** The proof records observed cache, peak working set, RAM, CPU, and OS values, but not minimum requirements.
+- **Listening behavior:** Recorded native-SDK listener configuration and sampled OS listening sockets for one process; did not prove offline operation or optional-service behavior.
+
+### Genuine remaining verification
+
+- Confirm `.NET 10.0.405` with `Microsoft.AI.Foundry.Local` 2.5.0.
+- Establish minimum and recommended OS, CPU, accelerator, RAM/VRAM, and installed-storage requirements from repeatable cross-platform tests.
+- Test Windows ARM64, Linux x64, Linux ARM64, and macOS Apple Silicon; add explicit macOS Intel incompatibility to supported-product guidance.
+- Decide and prove an Agent Framework integration strategy that preserves the no-listener, local-only boundary. The native SDK proof does not satisfy this criterion.
+- Perform an actual offline inference test with network connectivity disabled or blocked and record the result.
+- Independently verify exact artifact provenance, license, source/modification notices, and redistribution contents for the resolved model conversion.
+- Recheck the catalog version and terms at acquisition time because catalog results can change.
 
 ## Sources
 
 - [Foundry Local C# SDK 2.5.0 on NuGet](https://www.nuget.org/packages/Microsoft.AI.Foundry.Local/2.5.0) and [runtime 2.5.0 nuspec](https://api.nuget.org/v3-flatcontainer/microsoft.ai.foundry.local.runtime/2.5.0/microsoft.ai.foundry.local.runtime.nuspec)
 - [SDK project and RIDs at the repository commit recorded by the NuGet package](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cs/src/Microsoft.AI.Foundry.Local.csproj)
-- [Foundry Local SDK reference](https://learn.microsoft.com/en-us/azure/foundry-local/reference/reference-sdk-current), [C# tool-calling guide](https://learn.microsoft.com/en-us/azure/foundry-local/how-to/how-to-use-tool-calling-with-foundry-local), and [Agent Framework Foundry Local integration status](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/foundry-local)
-- [Foundry model catalog](https://www.foundrylocal.ai/models) and its [catalog client](https://github.com/microsoft/Foundry-Local/blob/main/www/src/routes/models/service.ts)
+- [Foundry Local SDK reference](https://learn.microsoft.com/en-us/azure/foundry-local/reference/reference-sdk-current)
+- [C# tool-calling guide](https://learn.microsoft.com/en-us/azure/foundry-local/how-to/how-to-use-tool-calling-with-foundry-local)
+- [Agent Framework Foundry Local integration status](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/foundry-local)
+- [Foundry model catalog](https://www.foundrylocal.ai/models) and [its catalog client](https://github.com/microsoft/Foundry-Local/blob/main/www/src/routes/models/service.ts)
 - [Official .NET 10 SDK downloads](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)
 - [Qwen2.5-0.5B-Instruct model card](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) and [its Apache-2.0 license](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/raw/main/LICENSE)
