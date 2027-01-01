@@ -43,4 +43,46 @@
   <data name="Start" xml:space="preserve"><value>Start draft</value></data>
   <data name="Stop" xml:space="preserve"><value>Stop drafting</value></data>
   <data name="Restart" xml:space="preserve"><value>Restart draft</value></data>
+  <data name="RecoveryTitle" xml:space="preserve"><value>Conversation recovery · Synthetic demo</value></data>
+  <data name="RecoveryNotice" xml:space="preserve"><value>In-memory only. This conversation does not survive restart. All messages and summaries are scripted. The tool result is text only. No model or action is invoked.</value></data>
+  <data name="RecoveryPrepare" xml:space="preserve"><value>Start a fresh 80-message conversation</value></data>
+  <data name="RecoveryTimeout" xml:space="preserve"><value>Simulate a summary timeout (5 seconds)</value></data>
+  <data name="RecoveryTryEmpty" xml:space="preserve"><value>Return an empty summary</value></data>
+  <data name="RecoveryTruncate" xml:space="preserve"><value>Return a truncated summary</value></data>
+  <data name="RecoveryCancel" xml:space="preserve"><value>Cancel summary</value></data>
+  <data name="RecoveryContinue" xml:space="preserve"><value>Add the next synthetic turn and inspect its context</value></data>
+  <data name="RecoveryInitial" xml:space="preserve"><value>Start a conversation to create a usable summary. Then choose a failure to simulate.</value></data>
+  <data name="RecoveryPreparing" xml:space="preserve"><value>Preparing the conversation and its first summary…</value></data>
+  <data name="RecoveryReady" xml:space="preserve"><value>First summary ready. Choose a failure to simulate.</value></data>
+  <data name="RecoveryRunning" xml:space="preserve"><value>Generating a replacement summary… You can cancel this attempt.</value></data>
+  <data name="RecoveryCancelling" xml:space="preserve"><value>Cancelling the summary attempt…</value></data>
+  <data name="RecoveryEmpty" xml:space="preserve"><value>The replacement was empty. The previous summary and original context remain available for the next turn.</value></data>
+  <data name="RecoveryTimedOut" xml:space="preserve"><value>Summary generation timed out. The previous summary and original context remain available for the next turn.</value></data>
+  <data name="RecoveryTruncated" xml:space="preserve"><value>The replacement was truncated. The previous summary and original context remain available for the next turn.</value></data>
+  <data name="RecoveryCancelled" xml:space="preserve"><value>Summary cancelled. The previous summary and original context remain available for the next turn.</value></data>
+  <data name="RecoveryReading" xml:space="preserve"><value>Reading context for the next turn…</value></data>
+  <data name="RecoveryNext" xml:space="preserve"><value>The new turn is in context with the previous summary and one unchanged tool result. Start fresh to repeat.</value></data>
+  <data name="RecoveryAnnouncement" xml:space="preserve"><value>{0}
+
+{1}</value></data>
+  <data name="RecoveryJournalFailed" xml:space="preserve"><value>The in-memory conversation journal is unavailable. Start a fresh conversation to try again.</value></data>
+  <data name="RecoveryVerificationFailed" xml:space="preserve"><value>The recovered context did not match the original conversation. Start a fresh conversation before continuing.</value></data>
+  <data name="RecoveryCleanupFailed" xml:space="preserve"><value>The summary generator failed while stopping. Recovery could not be verified. Start a fresh conversation.</value></data>
+  <data name="RecoveryPreparationFailed" xml:space="preserve"><value>Could not prepare the conversation and its first summary. Start a fresh conversation to try again.</value></data>
+  <data name="RecoverySummaryFailed" xml:space="preserve"><value>The scripted summary attempt failed unexpectedly. Start a fresh conversation to try again.</value></data>
+  <data name="RecoveryNextFailed" xml:space="preserve"><value>Could not prepare the next turn. Start a fresh conversation to try again.</value></data>
+  <data name="RecoveryMessage" xml:space="preserve"><value>Synthetic message {0}.</value></data>
+  <data name="RecoveryConstraint" xml:space="preserve"><value>Never overwrite an existing report.</value></data>
+  <data name="RecoverySummary" xml:space="preserve"><value>Prepare a draft. {0}</value></data>
+  <data name="RecoveryPin" xml:space="preserve"><value>Keep the report local.</value></data>
+  <data name="RecoveryMarker" xml:space="preserve"><value>Synthetic action recorded once.</value></data>
+  <data name="RecoveryFragment" xml:space="preserve"><value>Prepare a…</value></data>
+  <data name="RecoveryTurn" xml:space="preserve"><value>Which constraint still applies to the report?</value></data>
+  <data name="RecoveryEvidence" xml:space="preserve"><value>Original messages retained: {0}
+Message 41: {1}
+Usable summary: {2}
+Pin: {3}
+Tool result (one record): {4}</value></data>
+  <data name="RecoveryContext" xml:space="preserve"><value>{0}
+New message outside the summary: {1}</value></data>
 </root>

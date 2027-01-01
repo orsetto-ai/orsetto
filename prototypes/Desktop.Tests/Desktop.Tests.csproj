@@ -6,6 +6,7 @@
     <IsPackable>false</IsPackable>
     <!-- Use the test assembly itself as the disposable process for crash checkpoints. -->
     <GenerateProgramFile>false</GenerateProgramFile>
+    <StartupObject>Desktop.Tests.PrototypeTestProcess</StartupObject>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Desktop/Desktop.csproj" />
