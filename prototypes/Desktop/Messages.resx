@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="Title" xml:space="preserve"><value>Weekly report · Offline prototype</value></data>
+  <data name="Instructions" xml:space="preserve"><value>Choose the synthetic folder containing meeting-one.md and meeting-two.md. Only these two notes are checked. The simulated draft stays in memory. No report will be saved.</value></data>
+  <data name="Select" xml:space="preserve"><value>Choose fixture folder</value></data>
+  <data name="Simulate" xml:space="preserve"><value>Simulate an unavailable local client</value></data>
+  <data name="Preview" xml:space="preserve"><value>Draft preview · weekly-report.md (read-only)</value></data>
+  <data name="Empty" xml:space="preserve"><value>Choose a fixture to enable drafting.</value></data>
+  <data name="Checking" xml:space="preserve"><value>Waiting for a valid fixture…</value></data>
+  <data name="Invalid" xml:space="preserve"><value>Cannot read the expected synthetic notes. Choose the selected folder with both original notes and no links.</value></data>
+  <data name="Ready" xml:space="preserve"><value>Both synthetic notes matched. Ready to draft offline.</value></data>
+  <data name="Waiting" xml:space="preserve"><value>Waiting for the simulated local client… You can stop drafting.</value></data>
+  <data name="Stopped" xml:space="preserve"><value>Stopped. The partial draft was discarded. You can restart.</value></data>
+  <data name="Failed" xml:space="preserve"><value>Draft failed. Check local client availability or turn off failure simulation and restart. No online service was used.</value></data>
+  <data name="Complete" xml:space="preserve"><value>Draft ready for review. Nothing was saved.</value></data>
+  <data name="Start" xml:space="preserve"><value>Start draft</value></data>
+  <data name="Stop" xml:space="preserve"><value>Stop drafting</value></data>
+  <data name="Restart" xml:space="preserve"><value>Restart draft</value></data>
+</root>
