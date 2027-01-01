@@ -1,6 +1,6 @@
 # Contributing to Orsetto
 
-Orsetto is in planning. Today you can clarify a workflow, report a problem with the public materials, or improve contributor tooling. There is no desktop application to install or build yet.
+Orsetto is in planning. Today you can clarify a workflow, report a problem with the public materials, improve contributor tooling, or work on the disposable desktop prototype. There is no production application to install.
 
 ## Start with an issue
 
@@ -25,6 +25,8 @@ git diff --cached --check
 ```
 
 The checker reads working copies of tracked files, including newly staged paths. It checks contributor metadata, issue forms, the pull request template, logo assets and local file links in public Markdown. It does not fetch remote URLs. Preview changed Markdown and forms, and check changed external links manually.
+
+For changes to the disposable desktop prototype, also run `dotnet test --configuration Release` from `prototypes/Desktop.Tests` with an SDK that supports .NET 10. Run desktop checks separately and record the platforms and accessibility tools actually exercised.
 
 ## Submit a pull request
 

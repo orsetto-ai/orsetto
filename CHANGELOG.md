@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.0] - 2027-01-01
+
+This planning pre-release adds a disposable prototype, not a production application.
+
+### Added
+
+- **Desktop report prototype** - Select the synthetic meeting-note fixture and preview a deterministic draft using a simulated local client. The draft stays in memory; no report is saved.
+
 ## [0.0.1] - 2027-01-01
 
 This planning pre-release contains documentation only; there is no runnable application.
