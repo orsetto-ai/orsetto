@@ -117,7 +117,7 @@ The proof did not start the optional REST service and observed no SDK-configured
 
 - Establish minimum and recommended OS, CPU, accelerator, RAM/VRAM, and installed-storage requirements from repeatable cross-platform tests.
 - Test Windows ARM64, Linux x64, Linux ARM64, and macOS Apple Silicon; add explicit macOS Intel incompatibility to supported-product guidance.
-- Decide and prove an Agent Framework integration strategy that preserves the no-listener, local-only boundary. The native SDK proof does not satisfy this criterion.
+- Decide and prove an Agent Framework integration strategy that preserves the no-listener, local-only boundary. The native SDK proof does not establish that integration.
 - Perform an actual offline inference test with network connectivity disabled or blocked and record the result.
 - Independently verify exact artifact provenance, license, source/modification notices, and redistribution contents for the resolved model conversion.
 - Recheck the catalog version and terms at acquisition time because catalog results can change.
