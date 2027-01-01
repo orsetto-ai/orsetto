@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0] - 2027-01-01
+
+This planning pre-release extends the disposable prototype, not a production application.
+
+### Changed
+
+- **Scoped fixture reads** - The prototype rechecks the selected folder and reads only the two approved synthetic notes before drafting. This reader currently requires a local NTFS drive on Windows; other platforms and filesystems fail closed.
+
 ## [0.2.0] - 2027-01-01
 
 This planning pre-release extends the disposable prototype, not a production application.

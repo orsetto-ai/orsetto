@@ -9,15 +9,17 @@ namespace Desktop;
 public enum DraftState
 {
     Empty, Checking, Invalid, Ready, Waiting, Stopped, Failed, Pending, Interrupted,
-    JournalDenied, JournalFailed, InvalidTransition, Recovering
+    JournalDenied, JournalFailed, InvalidTransition, Recovering,
+    Denied, Missing, Unreadable, EmptyNote, TooLarge, Moved, Unsupported
 }
 
-public sealed class DraftViewModel : ObservableObject
+public sealed class DraftViewModel : ObservableObject, IDisposable
 {
     private static readonly ResourceManager Resources = new("Desktop.Messages", typeof(DraftViewModel).Assembly);
     private readonly Func<bool, IChatClient> createClient;
     private readonly DraftJournal journal;
     private string? destination;
+    private ReportGrant? grant;
     private DraftRun? run;
     private CancellationTokenSource? pending;
     private DraftState state;
@@ -128,34 +130,48 @@ public sealed class DraftViewModel : ObservableObject
             result = previous;
             if (folder is not null)
             {
-                var matches = await Task.Run(() => Fixture.MatchesAsync(folder, source.Token), source.Token);
-                source.Token.ThrowIfCancellationRequested();
-                destination = matches ? Path.GetFullPath(Path.Combine(folder, "weekly-report.md")) : null;
-                result = matches ? DraftState.Ready : DraftState.Invalid;
+                var candidate = await Task.Run(() => ReportGrant.ForFolder(folder, source.Token), source.Token);
+                try
+                {
+                    await Task.Run(() => Fixture.Request(candidate, source.Token), source.Token);
+                    source.Token.ThrowIfCancellationRequested();
+                    grant?.Dispose();
+                    grant = candidate;
+                    destination = Path.Combine(folder, "weekly-report.md");
+                    result = DraftState.Ready;
+                }
+                finally
+                {
+                    if (grant != candidate) candidate.Dispose();
+                }
             }
         }
         catch (OperationCanceledException)
         {
             result = previous;
         }
+        catch (NoteException ex)
+        {
+            result = ReadError(ex);
+        }
         catch (IOException)
         {
-            result = DraftState.Invalid;
+            result = DraftState.Unreadable;
         }
         catch (UnauthorizedAccessException)
         {
-            result = DraftState.Invalid;
+            result = DraftState.Denied;
         }
         catch (NotSupportedException)
         {
-            result = DraftState.Invalid;
+            result = DraftState.Unsupported;
         }
         finally
         {
             pending = null;
         }
-        if (result == DraftState.Invalid) destination = null;
-        if (result is DraftState.Invalid or DraftState.Ready)
+        if (IsReadError(result)) ClearGrant();
+        if (IsReadError(result) || result == DraftState.Ready)
         {
             run = null;
             Draft = "";
@@ -188,9 +204,40 @@ public sealed class DraftViewModel : ObservableObject
 
     public void Stop() => pending?.Cancel();
 
+    private static DraftState ReadError(NoteException error) => error.Failure switch
+    {
+        ReadFailure.Denied => DraftState.Denied,
+        ReadFailure.Missing => DraftState.Missing,
+        ReadFailure.Unreadable => DraftState.Unreadable,
+        ReadFailure.EmptyNote => DraftState.EmptyNote,
+        ReadFailure.TooLarge => DraftState.TooLarge,
+        ReadFailure.Moved => DraftState.Moved,
+        ReadFailure.Unsupported => DraftState.Unsupported,
+        _ => DraftState.Invalid
+    };
+
+    internal static bool IsReadError(DraftState value) => value is DraftState.Invalid or DraftState.Denied
+        or DraftState.Missing or DraftState.Unreadable or DraftState.EmptyNote or DraftState.TooLarge
+        or DraftState.Moved or DraftState.Unsupported;
+
+    private void ClearGrant()
+    {
+        grant?.Dispose();
+        grant = null;
+        destination = null;
+    }
+
+    /// <summary>Cancel pending work and release the in-memory picker grant.</summary>
+    public void Dispose()
+    {
+        Stop();
+        ClearGrant();
+    }
+
     public async Task StartAsync()
     {
-        if (!ActionCommand.CanExecute(null) || pending is not null || destination is null) return;
+        var selection = grant;
+        if (!ActionCommand.CanExecute(null) || pending is not null || destination is null || selection is null) return;
         using var source = new CancellationTokenSource();
         pending = source;
         var fail = SimulateFailure;
@@ -203,10 +250,18 @@ public sealed class DraftViewModel : ObservableObject
             run = await journal.BeginAsync(destination, source.Token);
             try
             {
-                var text = await Task.Run(() => GenerateAsync(fail, source.Token), source.Token);
+                var text = await Task.Run(() => GenerateAsync(selection, fail, source.Token), source.Token);
                 run = await journal.FinishAsync(run.Id, RunEvent.Pending, text, source.Token);
+                ClearGrant();
                 Draft = text;
                 result = DraftState.Pending;
+            }
+            catch (NoteException ex)
+            {
+                ClearGrant();
+                await journal.FinishAsync(run.Id, RunEvent.Failed, null, CancellationToken.None);
+                run = null;
+                result = ReadError(ex);
             }
             catch (OperationCanceledException) when (source.IsCancellationRequested)
             {
@@ -235,13 +290,16 @@ public sealed class DraftViewModel : ObservableObject
         State = result;
     }
 
-    private async Task<string> GenerateAsync(bool fail, CancellationToken token)
+    private async Task<string> GenerateAsync(ReportGrant selection, bool fail, CancellationToken token)
     {
         try
         {
+            var request = Fixture.Request(selection, token);
+            token.ThrowIfCancellationRequested();
             using var client = createClient(fail);
+            token.ThrowIfCancellationRequested();
             var text = new StringBuilder();
-            await foreach (var update in client.GetStreamingResponseAsync(Fixture.Request(), cancellationToken: token))
+            await foreach (var update in client.GetStreamingResponseAsync(request, cancellationToken: token))
             {
                 token.ThrowIfCancellationRequested();
                 text.Append(update.Text);
