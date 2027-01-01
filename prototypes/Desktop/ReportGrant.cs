@@ -31,6 +31,23 @@ internal sealed class ReportGrant : IDisposable
     internal static ReportGrant ForFolder(string path, CancellationToken token) =>
         Select(path, null, token);
 
+    internal string Project => folder;
+    internal Guid SelectionId { get; } = Guid.NewGuid();
+    internal string Destination => Path.Combine(folder, "weekly-report.md");
+
+    // Only a metadata probe, never a reservation. Keep the verified directory
+    // chain open through the in-memory observation. Not safe for a real create.
+    internal void CheckCreate(CancellationToken token, Action? observe = null)
+    {
+        if (singleName is not null) throw new NoteException(ReadFailure.Denied);
+        using var scope = new NtfsScope();
+        var root = scope.OpenFolder(folder, token);
+        CheckSelection(root, token);
+        scope.RequireAbsent(root, Path.GetFileName(Destination));
+        token.ThrowIfCancellationRequested();
+        observe?.Invoke();
+    }
+
     internal static ReportGrant ForFile(string path, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -89,6 +106,7 @@ internal sealed class ReportGrant : IDisposable
         lock (selected)
         {
             token.ThrowIfCancellationRequested();
+            if (selected.IsClosed) throw new NoteException(ReadFailure.Denied);
             NtfsScope.CheckIdentity(selected, current);
         }
     }
@@ -187,6 +205,18 @@ file sealed class NtfsScope : IDisposable
         return handle;
     }
 
+    internal void RequireAbsent(SafeFileHandle parent, string name)
+    {
+        const uint readAttributes = 0x80, openReparsePoint = 0x200000;
+        int status = OpenNative(parent, name, readAttributes, FileShare.ReadWrite | FileShare.Delete,
+            openReparsePoint, out var handle, ignoreCase: true);
+        handles.Add(handle);
+        // Only STATUS_OBJECT_NAME_NOT_FOUND is positive evidence of absence.
+        if ((uint)status == 0xC0000034) return;
+        if (status == 0) throw new TargetExistsException();
+        throw new NoteException(ReadFailure.Denied);
+    }
+
     private static FileInfoNative Inspect(SafeFileHandle handle)
     {
         if (!GetFileInformationByHandle(handle, out var info))
@@ -221,7 +251,7 @@ file sealed class NtfsScope : IDisposable
     }
 
     private static unsafe int OpenNative(SafeFileHandle? parent, string name, uint access,
-        FileShare share, uint options, out SafeFileHandle handle)
+        FileShare share, uint options, out SafeFileHandle handle, bool ignoreCase = false)
     {
         fixed (char* buffer = name)
         {
@@ -230,7 +260,7 @@ file sealed class NtfsScope : IDisposable
             var attributes = new ObjectAttributes
             {
                 Length = sizeof(ObjectAttributes), Parent = parent?.DangerousGetHandle() ?? 0,
-                Name = (nint)(&text), Flags = 0x1000 // OBJ_DONT_REPARSE
+                Name = (nint)(&text), Flags = ignoreCase ? 0x1040u : 0x1000u // OBJ_DONT_REPARSE | optional OBJ_CASE_INSENSITIVE
             };
             int status = NtOpenFile(out handle, access, ref attributes, out _, share, options);
             GC.KeepAlive(parent);

@@ -14,7 +14,7 @@ public partial class MainWindow : Window
             {
                 if (change.PropertyName == nameof(model.Status) && (DraftViewModel.IsReadError(model.State) || model.State is DraftState.Pending
                     or DraftState.Interrupted or DraftState.JournalDenied or DraftState.JournalFailed
-                    or DraftState.InvalidTransition))
+                    or DraftState.InvalidTransition or DraftState.Declined or DraftState.SimulationEnded))
                     StatusText.Focus();
             };
             await model.RecoverAsync();

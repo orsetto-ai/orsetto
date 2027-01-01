@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="using:Desktop"
         x:Class="Desktop.MainWindow" x:DataType="local:DraftViewModel"
-        Title="{Binding Title}" Width="620" Height="640">
+        Title="{Binding Title}" Width="680" Height="760">
   <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="24" Spacing="14">
       <TextBlock Text="{Binding Title}" FontSize="23" FontWeight="SemiBold" TextWrapping="Wrap"/>
@@ -19,10 +19,18 @@
       </Button>
       <TextBlock x:Name="StatusText" Text="{Binding Status}" TextWrapping="Wrap" AutomationProperties.Name="{Binding Status}"
                  AutomationProperties.LiveSetting="Polite" Focusable="True"/>
-      <TextBlock Text="{Binding RunDetails}" TextWrapping="Wrap" AutomationProperties.Name="{Binding RunDetails}"/>
+      <SelectableTextBlock Text="{Binding RunDetails}" TextWrapping="Wrap" AutomationProperties.Name="{Binding RunDetails}"/>
       <TextBlock Text="{Binding PreviewLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <TextBox Text="{Binding Draft, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
                TextWrapping="Wrap" MinHeight="150" AutomationProperties.Name="{Binding PreviewLabel}"/>
+      <StackPanel IsVisible="{Binding ShowDecision}" Spacing="8">
+        <Button Command="{Binding DenyCommand}" AutomationProperties.Name="{Binding DenyLabel}">
+          <TextBlock Text="{Binding DenyLabel}" TextWrapping="Wrap"/>
+        </Button>
+        <Button Command="{Binding ApproveCommand}" AutomationProperties.Name="{Binding ApproveLabel}">
+          <TextBlock Text="{Binding ApproveLabel}" TextWrapping="Wrap"/>
+        </Button>
+      </StackPanel>
     </StackPanel>
   </ScrollViewer>
 </Window>
