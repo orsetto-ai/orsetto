@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0] - 2027-01-02
+
+This planning pre-release extends the disposable prototype, not a production application.
+
+### Added
+
+- **Conversation recovery demo** - Explore how a synthetic conversation retains its previous summary and context when summarization fails. The demo is in-memory only and does not survive restart.
+
 ## [0.4.0] - 2027-01-01
 
 This planning pre-release extends the disposable prototype, not a production application.
