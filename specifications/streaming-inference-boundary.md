@@ -19,6 +19,14 @@ be wired into the app on that evidence. An upstream CI-specific early return for
 `ORT_DISABLE_TELEMETRY` is a verified no-egress boundary. No cloud fallback or
 listener is enabled by this boundary.
 
+In SDK 2.5.0, `GetCachedModelsAsync()` on the default public catalog is not an
+offline guard: [cached-model enumeration populates the catalog][cached-models],
+and [public catalog population attempts a live fetch][public-catalog] before
+falling back to its snapshot. The [local catalog][local-catalog] uses a local
+registration index, but compatibility with the selected public-cache model and
+its runtime components remains unverified. These observations do not establish
+an egress boundary.
+
 The backend contract requires serialized updates and a task that completes only
 after the underlying producer and per-request cleanup have finished. The wrapper
 preserves update order with bounded buffering, exposes completion or a sanitized
@@ -53,3 +61,7 @@ The accompanying synthetic tests cover ordered updates, terminal failures,
 cancellation, timeout, busy behavior, ignored cancellation, late faults and
 disposal, including paused consumers, callback cleanup and competing disposal
 transitions. These tests are not evidence of native SDK behavior.
+
+[cached-models]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/base_model_catalog.cc#L581-L607
+[public-catalog]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/azure_model_catalog.cc#L168-L209
+[local-catalog]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/local_model_catalog.cc#L220-L240
