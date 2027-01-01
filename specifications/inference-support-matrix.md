@@ -42,6 +42,8 @@ The SDK project source at the package-recorded commit lists these runtime identi
 
 Microsoft’s separate [Windows WinML quickstart](https://learn.microsoft.com/en-us/windows/ai/foundry-local/get-started) requires Windows 11 24H2 or later. It uses Windows-specific APIs, so that requirement is not treated as a verified minimum for this cross-platform native package.
 
+Microsoft's [Foundry Local workshop](https://github.com/microsoft-foundry/Foundry-Local-Lab/blob/main/labs/part1-getting-started.md) says memory and disk vary by model and suggests 8 GB RAM and 10 GB of free disk for its examples. Those workshop recommendations are not verified requirements for this model or package.
+
 ### Hardware and storage
 
 Do not convert package or model sizes into a complete device requirement.
@@ -64,7 +66,7 @@ The catalog’s `fileSizeBytes` value of 861,939,957 and `vRamFootprintBytes` va
 
 **Selection:** `qwen2.5-0.5b-instruct-generic-cpu:4`, a CPU ONNX variant using RTN quantization. The public Foundry catalog record identifies version `4`, alias `qwen2.5-0.5b`, `CPUExecutionProvider`, and tool calling enabled.
 
-The public catalog record identifies this variant as a Microsoft ONNX conversion of [`Qwen/Qwen2.5-0.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) and labels it Apache-2.0. It points to the upstream [Qwen license](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/raw/main/LICENSE). Apache-2.0 permits redistribution subject to its conditions. The catalog entry and license link do not independently verify the provenance or complete redistribution notice set for the exact downloaded conversion.
+The [public conversion specification](https://github.com/Azure/azureml-assets/blob/main/assets/models/foundrylocal/qwen2.5-0.5b-instruct-generic-cpu/spec.yaml) identifies this version and labels it Apache-2.0. The catalog describes a Microsoft ONNX conversion of [`Qwen/Qwen2.5-0.5B-Instruct`](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) and links the upstream [Qwen license](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/raw/main/LICENSE). Apache-2.0 permits redistribution subject to conditions including providing the license, marking modifications, retaining applicable source notices and reproducing applicable NOTICE attributions when the work includes a NOTICE. The catalog and license do not independently verify the provenance or complete redistribution notice set for the exact downloaded conversion.
 
 The downloaded conversion’s model directory contained no license or notice file. Before redistribution, verify the acquired artifact and applicable notices independently. No model weights or notices were added to this repository.
 
