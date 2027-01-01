@@ -1,6 +1,6 @@
 # Reporting a security concern
 
-Orsetto is in planning and has no released versions. Concerns about the repository, contributor tooling or planned handling of local data are welcome.
+Orsetto is in planning and has no released application versions. Concerns about the repository, contributor tooling or planned handling of local data are welcome.
 
 **Do not disclose sensitive details in a public issue, pull request or discussion.** Check the repository's **Security** tab. If **Report a vulnerability** is available, use it to send a private report.
 
