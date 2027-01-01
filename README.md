@@ -14,6 +14,8 @@ Imagine selecting a folder of meeting notes and asking Orsetto:
 
 Orsetto would show you the draft and where it proposes to save `weekly-report.md`. You could request edits or approve the write. If you restarted the app during review, you could pick up with the same draft, still waiting for your approval.
 
+The [restart-safe report fixture](specifications/restart-fixture.md) specifies how this scenario will be verified with disposable data.
+
 ## Planned architecture
 
 The desktop app would use **C# and .NET** with **Avalonia** for the native interface, **Foundry Local** to run models on your computer, and **Microsoft Agent Framework** to coordinate the agent's tasks. No web server would be required.
