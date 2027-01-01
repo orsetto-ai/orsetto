@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.5.0] - 2027-01-02
+
+This planning pre-release extends the disposable prototype, not a production application.
+
+### Added
+
+- **Conversation recovery demo** - Explore how a synthetic conversation retains its previous summary and context when summarization fails. The demo is in-memory only and does not survive restart.
+
+## [0.4.0] - 2027-01-01
+
+This planning pre-release extends the disposable prototype, not a production application.
+
+### Added
+
+- **Exact write review** - Review the simulated agent, destination and full draft, then deny or approve a single simulated operation. No report is written; reopening a pending review does not restore permission.
+
+## [0.3.0] - 2027-01-01
+
+This planning pre-release extends the disposable prototype, not a production application.
+
+### Changed
+
+- **Scoped fixture reads** - The prototype rechecks the selected folder and reads only the two approved synthetic notes before drafting. This reader currently requires a local NTFS drive on Windows; other platforms and filesystems fail closed.
+
+## [0.2.0] - 2027-01-01
+
+This planning pre-release extends the disposable prototype, not a production application.
+
+### Added
+
+- **Pending draft recovery** - The prototype stores the run, destination and completed draft in a local SQLite journal so the same unapproved review reopens after a restart. No report is saved.
+
+## [0.1.0] - 2027-01-01
+
+This planning pre-release adds a disposable prototype, not a production application.
+
+### Added
+
+- **Desktop report prototype** - Select the synthetic meeting-note fixture and preview a deterministic draft using a simulated local client. The draft stays in memory; no report is saved.
+
 ## [0.0.1] - 2027-01-01
 
 This planning pre-release contains documentation only; there is no runnable application.

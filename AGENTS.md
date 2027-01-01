@@ -1,6 +1,6 @@
 # Working on Orsetto
 
-Orsetto is in planning. The [README](README.md) describes intended behavior, not a working application. There is no .NET build or test target yet. Don't scaffold one to complete a documentation or tooling issue.
+Orsetto is in planning. The [README](README.md) describes the intended product, not a production application. The disposable desktop prototype has its own build and test targets; don't scaffold a production solution to complete a documentation or tooling issue.
 
 1. Start with one issue. Identify its parent epic or maintenance rationale, acceptance criteria, exclusions and verification steps. Flag missing decisions before changing behavior.
 2. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the matching [path instructions](.github/instructions). Use only public, tracked material and synthetic examples. Leave ignored files alone.

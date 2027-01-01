@@ -4,7 +4,7 @@
 
 Orsetto is a planned native, local-first AI agent for Windows, macOS, and Linux. The goal is to let you work with files on your computer, review proposed changes, and decide what gets written, without needing a cloud account.
 
-**Status:** Orsetto is in planning, before the first prototype. There are no public builds or application code yet.
+**Status:** Orsetto is in planning. A disposable desktop prototype is under development; there is no production application or public build.
 
 ## From a folder of notes to a report
 
