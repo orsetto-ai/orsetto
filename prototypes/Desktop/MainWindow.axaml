@@ -23,6 +23,18 @@
       <TextBlock Text="{Binding PreviewLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <TextBox Text="{Binding Draft, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
                TextWrapping="Wrap" MinHeight="150" AutomationProperties.Name="{Binding PreviewLabel}"/>
+      <Button IsVisible="{Binding ShowVerify}" Command="{Binding VerifyCommand}"
+              AutomationProperties.Name="{Binding VerifyLabel}">
+        <TextBlock Text="{Binding VerifyLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <StackPanel IsVisible="{Binding CanAcknowledge}" Spacing="8">
+        <TextBlock Text="{Binding UnresolvedWarning}" TextWrapping="Wrap"/>
+        <Button Command="{Binding AcknowledgeUnresolvedCommand}"
+                AutomationProperties.Name="{Binding AcknowledgeUnresolvedLabel}"
+                AutomationProperties.HelpText="{Binding UnresolvedWarning}">
+          <TextBlock Text="{Binding AcknowledgeUnresolvedLabel}" TextWrapping="Wrap"/>
+        </Button>
+      </StackPanel>
       <StackPanel IsVisible="{Binding ShowDecision}" Spacing="8">
         <Button Command="{Binding DenyCommand}" AutomationProperties.Name="{Binding DenyLabel}">
           <TextBlock Text="{Binding DenyLabel}" TextWrapping="Wrap"/>

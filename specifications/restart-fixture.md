@@ -1,6 +1,6 @@
 # Restart-safe report fixture
 
-This is a specification for the disposable proof in [issue #25](https://github.com/orsetto-ai/orsetto/issues/25), not a production application. The desktop prototype exercises only the synthetic draft and pending-review portion. It does not require a model download or access to real notes.
+This is a specification for the disposable proof in [issue #25](https://github.com/orsetto-ai/orsetto/issues/25), not a production application. The desktop prototype exercises synthetic drafting, review and a create-only report write. It does not require a model download or access to real notes.
 
 ## Fixture
 
@@ -85,15 +85,41 @@ From `prototypes/Desktop.Tests`, `dotnet test --configuration Release` runs the 
 
 ## Exact review check (#32, part of #11)
 
-Use the disposable Windows NTFS fixture above. Review the simulated `Orsetto / WeeklyReport` agent, project folder, proposed create, destination, run ID and complete read-only text. Tab through the review to **Deny this proposal** and **Approve simulation once**. Neither action writes a report. Check keyboard focus returns to the status, the result is announced, and long paths and translated labels wrap at increased scaling.
+Use the disposable Windows NTFS fixture above. Review the simulated `Orsetto / WeeklyReport` agent, project folder, proposed create, destination, run ID and complete read-only text. Tab through the review to **Deny this proposal** and **Approve and create report once**. Unlike the earlier simulation, approval now creates a real file. Check keyboard focus returns to the status, the result is announced, and long paths and translated labels wrap at increased scaling.
 
 - Deny, restart and compare the fixture with the baseline. `Declined` is a terminal journal event, not a failure to read the notes. Closing before a decision leaves `Pending`: reopening shows the same preview and permits denial, but approval requires a new picker selection and a fresh run.
 - Try the existing-file variant, then create the report after a different preview, or replace the selected directory. Existing reports are never offered for replacement. Failed scope checks block approval; select again and start over. The reader now also probes **metadata only** for the fixed destination at preview and immediately before recording. It uses the selected directory identity and handle-relative NTFS lookup; only a missing final name qualifies.
-- Approve an unchanged preview twice. The Release tests inspect an in-memory recorder for one matching request, not a mutation. The journal adds only `SimulationEnded` to the pending history; neither that event nor the original two-event journals convey authority. Reopening never invokes the recorder. The latest pending run and exact draft are checked within the decision transaction.
+- Attempt to approve an unchanged preview twice. Only the first decision can proceed. The latest pending run and exact draft are checked within the decision transaction. Legacy `SimulationEnded` remains terminal and does not constitute a receipt.
 
-The recorder checks eligibility under the SQLite transaction and keeps the verified directory handles open through commit. It exposes the observation only after commit succeeds. Release tests cancel at the commit boundary and force an actual SQLite commit failure using a deferred foreign key. Both must reopen as pending with no recorder entry. A separate test opens the original #30 schema without using the current journal writer.
+Release tests cancel at the intent commit boundary and force an actual SQLite commit failure using a deferred foreign key. Both must reopen as pending with no create. A separate test opens the original #30 schema without using the current journal writer.
 
-The absence check is a point-in-time observation, **not** an atomic name reservation or permission to create a file. No report writer, receipt, persistent access observer or write reconciliation is implemented here. Actual mutation and crash reconciliation belong to #33. Other platforms and filesystems remain unsupported for review approval.
+## Interrupted create (#33, part of #10)
+
+The absence probe does not reserve the name. One consumed approval commits `WriteIntent` and a `report_intents` row keyed by run, with the exact destination, SHA-256 of the reviewed UTF-8 bytes and selected NTFS directory identity. Only that live continuation can create the fixed name. It checks the selection again and uses handle-relative `FILE_CREATE` with exclusive sharing, never open-or-replace. The report is UTF-8 without a BOM, preserving line endings.
+
+After flushing, the writer records the volume serial and file index from the exclusive **create handle**. It keeps that handle and the checked directory chain open through readback and receipt commit. It rechecks the selected directory, file identity, length, every byte and link count, then checks the committed intent again before recording `Verified`. Short reads continue at the next offset; premature EOF or cancellation prevents a receipt. No chat transcript, picker grant or replayable approval is stored.
+
+**Restart limitation:** No handle survives a process exit. Windows can reuse file IDs after deletion. Even a matching directory, file index and byte sequence cannot exclude an identical recreation. A historical receipt records the original save, not the identity of the file now present. **Review required** keeps the preview visible without opening the folder. A fresh selection permits a read-only comparison; mismatches and matches both remain in review. The comparison never issues a receipt or retries a write. Positive post-crash verification needs independent evidence of continuity that this prototype does not have.
+
+Comparison distinguishes a match at the time of inspection, a missing or differing target, and an unavailable check (for example, a locked file or insufficient evidence). Neither a match nor a mismatch proves origin. These observations are transient, not receipts. Cancelling the picker makes no decision.
+
+Only the latest run reopens. An unresolved `WriteIntent` blocks configuration and new runs in that journal, including from another instance. A historical `Verified` event is terminal and cannot be acknowledged as unresolved. For an uncertain intent, the button after the read-only comparison warns that closing review is final and offers this decision: **I understand this write is unverified. Close this run as unresolved and allow a new run without changing the report.**
+
+For a manual desktop check, Tab from comparison to acknowledgment and check the warning, accessible name and wrapping at increased scaling. Activate with Space or Enter. Check that the polite status announces progress, focus returns to the outcome, and the acknowledgment disappears. Cancellation should return to review. View-model tests cover notifications, not actual keyboard or screen-reader behavior.
+
+Acknowledgment needs no folder grant or comparison. It checks the latest run, state, destination and exact draft against the journal and intent in one transaction. It appends `ClosedUnresolved`, not `Verified`, retaining the evidence and draft. It never reads, writes, retries, approves or deletes a report. Cancellation before commit leaves review open. A stale or competing decision cannot close a different run or append a second outcome. Reopen before starting another run to see the terminal status; a fresh run requires a new selection and its own review.
+
+**Live ownership:** Before committing intent, the Windows writer must create a new global named event keyed by the run ID. It holds the handle across SQLite transactions until the write continuation and handle cleanup finish. Ownership depends only on exclusive creation, never on the event's signal state. Acknowledgment must claim the same name through commit. Starting a run checks the latest state under the SQLite write transaction: it refuses any open intent and also claims the previous pending or verified run on Windows to exclude admission and receipt cleanup races. Contention, an incompatible object or lack of access cannot authorize a takeover. There is no lock file, timeout-based takeover or PID check.
+
+Windows releases process handles on exit. Only after the last handle closes can a fresh operation claim the name. A crash does not close the intent: a user must still explicitly acknowledge it before starting over. This coordinates cooperating copies of this version on one Windows host sharing the same kernel namespace and trusted local journal. Do not mix versions or share the database across machines or isolated namespaces. An unrelated holder can block progress, not establish provenance.
+
+The process tests pause a child after intent before creation and after binding before receipt, outside SQLite transactions. The parent can read the journal but cannot acknowledge or begin a new run. Continuing the child yields one create and one receipt. Killing it leaves zero or one create respectively and requires explicit closure. A separate pause after receipt checks that new-run admission waits for writer cleanup; a conflicting kernel object tests failure without takeover.
+
+**#33 remains incomplete:** acknowledgment ends review without resolving the effect. It does not provide the independent evidence needed for positive reconciliation.
+
+The Windows NTFS Release tests kill a child before create (zero creates), after flush, after binding and after receipt (one create each). Only the last case retains a receipt. The parent counts successful create callbacks over a pipe and checks two reopens. Tests attempt edits and renames while the handle is held, then delete and recreate identical bytes after interruption without assuming that NTFS reused an ID. A separate matching comparison with the original file proves that a match alone does not promote an intent. Counts cover this writer, **not** independent system-wide access observation.
+
+This assumes a trusted disposable journal and local NTFS volume. It cannot detect edits subsequently undone, defend against journal forgery or cloned volumes, or guarantee power-loss durability. A crash can leave an empty or partial file. Other filesystems, macOS and Linux remain unsupported for writes and reconciliation.
 
 ## Planned verification
 
@@ -114,6 +140,4 @@ Any second destination mutation is a duplicate even if the final bytes match. An
 
 ## Boundaries and open questions
 
-The intended desktop application will keep durable job transitions and minimum recovery data in local SQLite; pending review will remain pending after restart. The exact write strategy, retained evidence, observer implementation and cross-platform reconciliation mechanism remain to be established in the subsequent proof. The proof will record unsupported platform and filesystem combinations instead of claiming support without testing.
-
-The journal prototype records denial and the end of an approved simulation, but does not write a destination or restore approval. The complete proof will need to be exercised on Windows, macOS and Linux, including permission denial and restart; this document alone is not that evidence.
+The independent access observer and cross-platform reconciliation mechanism remain to be established. The complete proof will need to be exercised on Windows, macOS and Linux, including permission denial and restart; this document alone is not that evidence.
