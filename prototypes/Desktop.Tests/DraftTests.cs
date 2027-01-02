@@ -314,10 +314,16 @@ public sealed class DraftTests : IDisposable
         Assert.True(reentered);
         await model.ApproveCommand.ExecuteAsync(null);
         await model.DenyCommand.ExecuteAsync(null);
-        Assert.Equal(approve ? DraftState.SimulationEnded : DraftState.Declined, model.State);
+        Assert.Equal(approve ? DraftState.Verified : DraftState.Declined, model.State);
         var reopened = Create(_ => throw new InvalidOperationException(), recorder);
         await reopened.RecoverAsync();
-        Assert.Equal(model.State, reopened.State);
+        if (approve)
+        {
+            Assert.Equal(DraftState.ReviewWrite, reopened.State);
+            await reopened.VerifyCommand.ExecuteAsync(null);
+            before.Add(destination, model.Draft);
+        }
+        Assert.Equal(approve ? DraftState.ReviewWrite : DraftState.Declined, reopened.State);
         Assert.False(reopened.ApproveCommand.CanExecute(null));
         Assert.Equal(approve ? 1 : 0, recorder.Count);
         if (approve)
@@ -385,14 +391,11 @@ public sealed class DraftTests : IDisposable
     }
 
     [NtfsFact]
-    public void RecorderRejectsSubstitutionAndConsumesEveryAttempt()
+    public void ApprovalRejectsSubstitutionAndConsumesEveryAttempt()
     {
-        var commits = 0;
-        void Commit() => commits++;
         using var grant = ReportGrant.ForFolder(selected, default);
         var run = new DraftRun(Guid.NewGuid(), destination, [RunEvent.Drafting, RunEvent.Pending], "exact\r\n");
         var proposal = Proposal.For(run, grant, TargetState.Absent);
-        var recorder = new RecordingWriter();
         var before = Snapshot();
         Proposal[] substitutions =
         [
@@ -404,23 +407,16 @@ public sealed class DraftTests : IDisposable
         foreach (var changed in substitutions)
         {
             var rejected = new ExactApproval(proposal, grant);
-            Assert.Throws<InvalidTransitionException>(() => recorder.Record(rejected, changed, run, default, Commit));
-            Assert.Throws<InvalidTransitionException>(() => recorder.Record(rejected, proposal, run, default, Commit));
+            Assert.Throws<InvalidTransitionException>(() => rejected.Consume(changed, run));
+            Assert.Throws<InvalidTransitionException>(() => rejected.Consume(proposal, run));
             Assert.Throws<InvalidTransitionException>(() =>
-                recorder.Record(new ExactApproval(changed, grant), changed, run, default, Commit));
+                new ExactApproval(changed, grant).Consume(changed, run));
         }
-        Assert.Throws<InvalidTransitionException>(() => recorder.Record(new ExactApproval(proposal, grant),
-            proposal, run with { Draft = "changed" }, default, Commit));
-        Assert.Throws<OperationCanceledException>(() => recorder.Record(new ExactApproval(proposal, grant),
-            proposal, run, new CancellationToken(true), Commit));
-        Assert.Equal(0, commits);
-        Assert.Equal(0, recorder.Count);
+        Assert.Throws<InvalidTransitionException>(() => new ExactApproval(proposal, grant)
+            .Consume(proposal, run with { Draft = "changed" }));
         var approved = new ExactApproval(proposal, grant);
-        recorder.Record(approved, proposal, run, default, Commit);
-        Assert.Throws<InvalidTransitionException>(() => recorder.Record(approved, proposal, run, default, Commit));
-        Assert.Equal(1, commits);
-        Assert.Equal(1, recorder.Count);
-        Assert.Equal(proposal, recorder.Last);
+        Assert.Same(grant, approved.Consume(proposal, run));
+        Assert.Throws<InvalidTransitionException>(() => approved.Consume(proposal, run));
         Assert.Equal(before, Snapshot());
     }
 

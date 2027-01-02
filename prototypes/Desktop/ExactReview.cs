@@ -36,24 +36,20 @@ internal sealed class ExactApproval(Proposal preview, ReportGrant selection)
     }
 }
 
-// No filesystem capability or extensible writer callback. Tests inspect only
-// the requests that passed the final check; this is not a write receipt.
-internal sealed class RecordingWriter
+internal enum WritePoint { BeforeCreate, Created, Flushed, Saved, Receipt }
+
+// Test observation only. Never consulted by recovery.
+internal sealed class RecordingWriter(Action<WritePoint>? observe = null)
 {
     internal int Count { get; private set; }
     internal Proposal? Last { get; private set; }
 
-    internal void Record(ExactApproval approval, Proposal proposal, DraftRun current, CancellationToken token,
-        Action commit)
+    internal void Checkpoint(WritePoint point) => observe?.Invoke(point);
+
+    internal void Created(Proposal proposal)
     {
-        var selection = approval.Consume(proposal, current);
-        selection.CheckCreate(token, () =>
-        {
-            // Keep the verified parent handles live through commit. Cancellation
-            // and commit failures must never make provisional evidence visible.
-            commit();
-            Last = proposal;
-            Count++;
-        });
+        Last = proposal;
+        Count++;
+        Checkpoint(WritePoint.Created);
     }
 }

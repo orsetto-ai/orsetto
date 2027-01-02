@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0] - 2027-01-02
+
+This planning pre-release extends a disposable prototype. It is not a production application and provides no installer or production support guarantee.
+
+### Added
+
+- **Interrupted report review** - On Windows NTFS, select the folder again and explicitly accept a matching existing report without rewriting it. This verifies only the current match, not its origin or continuity; the interrupted write remains uncertain until acknowledged.
+
 ## [0.6.0] - 2027-01-02
 
 This planning pre-release completes a disposable streaming prototype, not a production application.

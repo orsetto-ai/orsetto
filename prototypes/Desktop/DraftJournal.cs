@@ -1,8 +1,14 @@
 using Microsoft.Data.Sqlite;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Desktop;
 
-internal enum RunEvent { Drafting, Stopped, Failed, Pending, Declined, SimulationEnded }
+internal enum RunEvent
+{
+    Drafting, Stopped, Failed, Pending, Declined, SimulationEnded, WriteIntent,
+    Verified, ReconciledExisting, ClosedUnresolved
+}
 
 internal sealed record DraftRun(Guid Id, string Destination, IReadOnlyList<RunEvent> Events, string? Draft)
 {
@@ -15,6 +21,27 @@ internal sealed class JournalException(Exception cause) : Exception("Journal una
 // The directory is supplied by the host, never by the fixture or the model.
 internal sealed class DraftJournal(string directory)
 {
+    // Ownership is the lifetime of a newly created Windows kernel object, not
+    // its signal state. Unlike a mutex, disposal can follow an await on another
+    // thread. Never wait for, reset or take over an existing owner's object.
+    private static EventWaitHandle ClaimRun(Guid id)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10))
+            throw new InvalidTransitionException();
+        try
+        {
+            var handle = new EventWaitHandle(false, EventResetMode.ManualReset,
+                $@"Global\Orsetto.DraftPrototype.Write.{id:N}", out bool created);
+            if (created) return handle;
+            handle.Dispose();
+            throw new InvalidTransitionException();
+        }
+        catch (Exception ex) when (ex is IOException or WaitHandleCannotBeOpenedException or NotSupportedException)
+        {
+            throw new JournalException(ex);
+        }
+    }
+
     internal async Task<DraftRun?> RecoverAsync(CancellationToken token)
     {
         try
@@ -28,7 +55,7 @@ internal sealed class DraftJournal(string directory)
     }
 
     internal Task<DraftRun> BeginAsync(string destination, CancellationToken token) =>
-        ExecuteAsync(command =>
+        ExecuteTransactionAsync((command, commit) =>
         {
             var id = Guid.NewGuid();
             command.CommandText = """
@@ -40,6 +67,14 @@ internal sealed class DraftJournal(string directory)
                     run TEXT PRIMARY KEY NOT NULL REFERENCES runs(id), draft TEXT NOT NULL);
                 """;
             command.ExecuteNonQuery();
+            // A second instance must not displace the only recoverable run.
+            var latest = ReadLatest(command);
+            if (latest?.Last is RunEvent.WriteIntent or RunEvent.ReconciledExisting)
+                throw new InvalidTransitionException();
+            // Serialize with approval admission and the tail of receipt commit.
+            using var ownership = OperatingSystem.IsWindowsVersionAtLeast(10) &&
+                latest is { Last: RunEvent.Pending or RunEvent.Verified }
+                ? ClaimRun(latest.Id) : null;
             command.CommandText = """
                 INSERT INTO runs(id, destination) VALUES ($id, $destination);
                 INSERT INTO events(run, sequence, state) VALUES ($id, 1, 'Drafting');
@@ -47,6 +82,7 @@ internal sealed class DraftJournal(string directory)
             command.Parameters.AddWithValue("$id", id.ToString());
             command.Parameters.AddWithValue("$destination", destination);
             command.ExecuteNonQuery();
+            commit();
             return new DraftRun(id, destination, [RunEvent.Drafting], null);
         }, token, create: true);
 
@@ -73,29 +109,195 @@ internal sealed class DraftJournal(string directory)
             return run with { Events = [RunEvent.Drafting, next], Draft = draft };
         }, token);
 
-    internal Task<DraftRun> DecideAsync(DraftRun preview, ExactApproval? approval, RecordingWriter recorder,
-        CancellationToken token, Action? beforeCommit = null) =>
-        ExecuteTransactionAsync((command, commit) =>
+    internal async Task<DraftRun> DecideAsync(DraftRun preview, ExactApproval? approval, RecordingWriter recorder,
+        CancellationToken token, Action? beforeCommit = null)
+    {
+        token.ThrowIfCancellationRequested();
+        using var ownership = approval is null ? null : ClaimRun(preview.Id);
+        ReportGrant? grant = null;
+        var decision = await ExecuteTransactionAsync((command, commit) =>
         {
             var current = ReadLatest(command);
             if (current is not { Last: RunEvent.Pending } || current.Id != preview.Id ||
                 current.Destination != preview.Destination || current.Draft != preview.Draft)
                 throw new InvalidTransitionException();
 
-            var outcome = approval is null ? RunEvent.Declined : RunEvent.SimulationEnded;
+            var outcome = approval is null ? RunEvent.Declined : RunEvent.WriteIntent;
             command.CommandText = "INSERT INTO events(run, sequence, state) VALUES ($id, 3, $state)";
             command.Parameters.AddWithValue("$id", current.Id.ToString());
             command.Parameters.AddWithValue("$state", outcome.ToString());
             command.ExecuteNonQuery();
             var decided = current with { Events = [.. current.Events, outcome] };
-            // The recorder validates under the same transaction as ReadLatest.
-            // Publish only if SQLite accepts the decision.
             if (approval is null)
                 commit();
             else
-                recorder.Record(approval, approval.Requested, current, token, commit);
+            {
+                grant = approval.Consume(approval.Requested, current);
+                grant.CheckCreate(token, parent =>
+                {
+                    command.CommandText = """
+                        CREATE TABLE IF NOT EXISTS report_intents(
+                            run TEXT PRIMARY KEY NOT NULL REFERENCES runs(id), destination TEXT NOT NULL,
+                            digest BLOB NOT NULL, parent TEXT NOT NULL, created_file TEXT);
+                        INSERT INTO report_intents(run, destination, digest, parent)
+                        VALUES ($id, $path, $digest, $parent);
+                        """;
+                    command.Parameters.AddWithValue("$path", current.Destination);
+                    command.Parameters.AddWithValue("$digest", Digest(approval.Requested.Content));
+                    command.Parameters.AddWithValue("$parent", parent);
+                    command.ExecuteNonQuery();
+                    commit();
+                });
+            }
             return decided;
+        }, token, beforeCommit: beforeCommit).ConfigureAwait(false);
+        if (approval is null || grant is null) return decision;
+
+        // Only this continuation owns the consumed approval. A reopened intent
+        // cannot enter the create path, even if the destination is absent.
+        try
+        {
+            // Exercise the gap after publishing intent without relying on a
+            // SQLite transaction to exclude a competing acknowledgment.
+            recorder.Checkpoint(WritePoint.BeforeCreate);
+            return await ExecuteTransactionAsync((command, commit) =>
+            {
+                var (parent, file) = ReadIntent(command, decision, grant);
+                if (file is not null) throw new InvalidTransitionException();
+                grant.SaveNew(parent, approval.Requested, recorder, token, Bind, RecordReceipt);
+                return decision with { Events = [.. decision.Events, RunEvent.Verified] };
+
+                void Bind(string identity)
+                {
+                    command.CommandText = "UPDATE report_intents SET created_file = $file WHERE run = $id AND created_file IS NULL";
+                    command.Parameters.AddWithValue("$file", identity);
+                    if (command.ExecuteNonQuery() != 1) throw new InvalidTransitionException();
+                    commit();
+                }
+
+                // Bind has committed. Recheck the durable evidence in a new transaction
+                // while SaveNew still owns the exclusive create handle and parent chain.
+                void RecordReceipt(string identity) => Execute((receipt, finish) =>
+                {
+                    if (ReadIntent(receipt, decision, grant) != (parent, identity))
+                        throw new InvalidTransitionException();
+                    receipt.CommandText = "INSERT INTO events(run, sequence, state) VALUES ($id, 4, 'Verified')";
+                    receipt.ExecuteNonQuery();
+                    finish();
+                    return decision;
+                }, token, create: false, beforeCommit: null);
+            }, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is NoteException or JournalException or UnauthorizedAccessException
+            or OperationCanceledException or InvalidTransitionException)
+        {
+            // The intent committed. Never present this as pending or safe to retry.
+            return decision;
+        }
+    }
+
+    // This closes only the displayed intent. No grant or filesystem access is needed.
+    internal Task<DraftRun> AcknowledgeUnresolvedAsync(DraftRun run, CancellationToken token,
+        Action? beforeCommit = null) =>
+        ExecuteTransactionAsync((command, commit) =>
+        {
+            if (run.Last is not (RunEvent.WriteIntent or RunEvent.ReconciledExisting))
+                throw new InvalidTransitionException();
+            using var ownership = ClaimRun(run.Id);
+            ReadIntent(command, run);
+            command.CommandText = """
+                INSERT INTO events(run, sequence, state)
+                VALUES ($id, $sequence, 'ClosedUnresolved')
+                """;
+            command.Parameters.AddWithValue("$sequence", run.Last == RunEvent.WriteIntent ? 4 : 5);
+            if (command.ExecuteNonQuery() != 1) throw new InvalidTransitionException();
+            commit();
+            return run with { Events = [.. run.Events, RunEvent.ClosedUnresolved] };
         }, token, beforeCommit: beforeCommit);
+
+    internal async Task<ExistingReportReview> PrepareExistingReportAsync(
+        DraftRun run, ReportGrant grant, CancellationToken token)
+    {
+        ExistingReportReview? prepared = null;
+        bool transferred = false;
+        try
+        {
+            var review = await ExecuteAsync(command =>
+            {
+                if (run.Last != RunEvent.WriteIntent) throw new InvalidTransitionException();
+                var (parent, _) = ReadIntent(command, run, grant);
+                return prepared = grant.PrepareExistingReport(run, parent, token);
+            }, token).ConfigureAwait(false);
+            review.TransferGrant();
+            transferred = true;
+            return review;
+        }
+        finally
+        {
+            if (!transferred) prepared?.Dispose();
+        }
+    }
+
+    internal async Task<DraftRun> AcceptExistingReportAsync(
+        DraftRun run, ExistingReportReview review, CancellationToken token, Action? beforeCommit = null)
+    {
+        try
+        {
+            using var ownership = ClaimRun(run.Id);
+            return await ExecuteTransactionAsync((command, commit) =>
+            {
+                if (run.Last != RunEvent.WriteIntent) throw new InvalidTransitionException();
+                ReadIntent(command, run);
+                review.Commit(run, () =>
+                {
+                    command.CommandText = """
+                        INSERT INTO events(run, sequence, state)
+                        VALUES ($id, 4, 'ReconciledExisting')
+                        """;
+                    if (command.ExecuteNonQuery() != 1) throw new InvalidTransitionException();
+                    commit();
+                }, token);
+                return run with { Events = [.. run.Events, RunEvent.ReconciledExisting] };
+            }, token, beforeCommit: beforeCommit).ConfigureAwait(false);
+        }
+        finally
+        {
+            review.Dispose();
+        }
+    }
+
+    // A reopened NTFS file index can be reused. A comparison can disprove a match,
+    // but cannot establish continuous ownership or promote an intent to a receipt.
+    internal Task CompareReportAsync(DraftRun run, ReportGrant grant, CancellationToken token) =>
+        ExecuteAsync(command =>
+        {
+            var (parent, file) = ReadIntent(command, run, grant);
+            if (file is null || run.Draft is null) throw new InvalidTransitionException();
+            grant.CompareReport(parent, file, run.Draft, token);
+            return run;
+        }, token);
+
+    private static byte[] Digest(string draft) => SHA256.HashData(Encoding.UTF8.GetBytes(draft));
+
+    private static (string Parent, string? File) ReadIntent(SqliteCommand command, DraftRun run, ReportGrant? grant = null)
+    {
+        var current = ReadLatest(command);
+        if (run.Last is not (RunEvent.WriteIntent or RunEvent.Verified or RunEvent.ReconciledExisting) ||
+            run.Draft is null ||
+            current?.Id != run.Id || current.Last != run.Last || current.Draft != run.Draft ||
+            current.Destination != run.Destination || (grant is not null && run.Destination != grant.Destination))
+            throw new InvalidTransitionException();
+        command.CommandText = """
+            SELECT parent, created_file FROM report_intents
+            WHERE run = $id AND destination = $path AND digest = $digest
+            """;
+        command.Parameters.AddWithValue("$id", run.Id.ToString());
+        command.Parameters.AddWithValue("$path", run.Destination);
+        command.Parameters.AddWithValue("$digest", Digest(run.Draft));
+        using var reader = command.ExecuteReader();
+        if (!reader.Read()) throw new InvalidTransitionException();
+        return (reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1));
+    }
 
     private static bool ValidOutcome(RunEvent next, string? draft) => next switch
     {
@@ -132,10 +334,26 @@ internal sealed class DraftJournal(string directory)
         if (!reader.Read()) return run;
         if (last != RunEvent.Pending || reader.GetInt64(2) != 3 ||
             !Enum.TryParse<RunEvent>(reader.GetString(3), out var decision) ||
-            decision is not (RunEvent.Declined or RunEvent.SimulationEnded) ||
-            decision.ToString() != reader.GetString(3) || reader.Read())
+            decision is not (RunEvent.Declined or RunEvent.SimulationEnded or RunEvent.WriteIntent) ||
+            decision.ToString() != reader.GetString(3))
             throw new InvalidTransitionException();
-        return run with { Events = [.. run.Events, decision] };
+        run = run with { Events = [.. run.Events, decision] };
+        if (!reader.Read()) return run;
+        if (decision != RunEvent.WriteIntent || reader.GetInt64(2) != 4)
+            throw new InvalidTransitionException();
+        var terminal = reader.GetString(3) switch
+        {
+            nameof(RunEvent.Verified) => RunEvent.Verified,
+            nameof(RunEvent.ReconciledExisting) => RunEvent.ReconciledExisting,
+            nameof(RunEvent.ClosedUnresolved) => RunEvent.ClosedUnresolved,
+            _ => throw new InvalidTransitionException()
+        };
+        run = run with { Events = [.. run.Events, terminal] };
+        if (!reader.Read()) return run;
+        if (terminal != RunEvent.ReconciledExisting || reader.GetInt64(2) != 5 ||
+            reader.GetString(3) != nameof(RunEvent.ClosedUnresolved) || reader.Read())
+            throw new InvalidTransitionException();
+        return run with { Events = [.. run.Events, RunEvent.ClosedUnresolved] };
     }
 
     // Microsoft.Data.Sqlite performs synchronous I/O even through its async APIs.
