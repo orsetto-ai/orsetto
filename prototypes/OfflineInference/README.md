@@ -140,10 +140,21 @@ of arming, no overlap or retained failure, and a completed subsequent request.
 The numeric result will require `native_timeout_won=1`,
 `native_timeout_cleanup_ms` below 10,000, and `native_timeout_recovery=1`;
 stage 14 failures will be sanitized and accepted only in trained mode.
-Local fake-backend tests will check these conditions without initializing
-Foundry Local. This new native probe has not been run. Even a future passing
-result will not establish interruption during active token computation, a
-general cleanup bound, desktop integration, or cross-platform support.
+Local fake-backend tests check these conditions without initializing Foundry
+Local. The [unheld deadline run](https://github.com/orsetto-ai/orsetto/actions/runs/53315694304)
+passed on Linux x64 at revision `1f379a9c04a664072509ed1c7610579690266340`.
+Timeout won, the SDK terminal task canceled with zero committed turns, cleanup
+took 58.234 ms from arming (including the scheduled 50 ms interval), and a
+subsequent request completed. This single result does not establish interruption
+during active token computation, a general cleanup bound, desktop integration,
+or cross-platform support. The temporary same-repository PR-label trigger and
+label were removed; the workflow is dispatch-only again.
+
+Only the allowlisted numeric result left the confined container:
+
+```json
+{"busy_rejected":1,"cancel_cleanup_ms":11.9997,"completion_ms":502.3731,"error":0,"first_token_ms":421.8088,"native_cancel_cleanup_ms":11.1364,"native_cancel_recovery":1,"native_cancel_won":1,"native_timeout_cleanup_ms":58.234,"native_timeout_recovery":1,"native_timeout_won":1,"passed":1,"peak_working_set_bytes":1623494656,"second_turn":1,"stage":3,"terminal_results":1,"timeout_cleanup_ms":57.7312,"unavailable_model":1,"updates":9}
+```
 
 The manual workflow defaults to the synthetic proof. To select the trained
 proof, a future dispatcher must choose `trained` and enable both `authorized`

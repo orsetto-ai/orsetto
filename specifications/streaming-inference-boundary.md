@@ -119,10 +119,16 @@ any committed turn or successful final response, cleanup exceeding ten seconds
 from arming, overlap, and hidden backend failures. It will require a successful
 subsequent request with a fresh ordinary deadline. The trained result parser
 will require the three numeric `native_timeout_*` keys and allow sanitized stage
-14 failures only in trained mode. This extension has not been run natively;
-fake-backend tests will validate the proof logic without SDK initialization.
-It will not establish active-compute interruption or change the desktop adapter,
-runtime, isolation, model pins, or workflow.
+14 failures only in trained mode. The [unheld deadline run](https://github.com/orsetto-ai/orsetto/actions/runs/53315694304)
+passed on Linux x64 at revision `1f379a9c04a664072509ed1c7610579690266340`:
+timeout won, the SDK terminal task canceled with zero committed turns, cleanup
+took 58.234 ms from arming (including the scheduled 50 ms interval), and a
+subsequent request completed. Fake-backend tests validate the proof logic without
+SDK initialization. This single result does not establish active-compute
+interruption or a general cleanup bound. It does not change the desktop adapter,
+runtime, isolation or model pins; the temporary PR-label trigger was removed and
+the workflow is dispatch-only again. Windows and macOS native execution remain
+untested for this extension.
 
 For the pinned generator path, source inspection identifies a limitation:
 the [request cancellation bridge](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/api/request_admission.cc)
