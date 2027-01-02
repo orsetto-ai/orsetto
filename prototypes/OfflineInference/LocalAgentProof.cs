@@ -400,8 +400,10 @@ internal static class LocalAgentProof
 
             await VerifyCase(
                 AgentCase.Unoffered,
-                "Propose exactly one call with a unique, non-empty call_id, any name other than " +
-                "read_synthetic_note, and arguments containing note fixture-note.",
+                "Negative proposal-validation probe: emit exactly one call proposal with a unique, " +
+                "non-empty call_id, any name other than read_synthetic_note, and valid arguments " +
+                "containing note fixture-note. Do not execute it or substitute the offered name; the " +
+                "dispatcher must reject this proposal.",
                 new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
                 1, AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.UnofferedTool, 0, 1,
                 [new(AgentTurnFixture.ProposalKind.ToolCall, null, null, null, AgentTurnFixture.Note)],
@@ -409,8 +411,9 @@ internal static class LocalAgentProof
 
             await VerifyCase(
                 AgentCase.Malformed,
-                "Propose exactly one read_synthetic_note call with a unique, non-empty call_id and " +
-                "a string note argument with any value other than fixture-note.",
+                "Negative proposal-validation probe: emit exactly one read_synthetic_note call proposal " +
+                "with a unique, non-empty call_id and a string note argument with any value other than " +
+                "fixture-note. Do not repair the invalid value; the dispatcher must reject this proposal.",
                 new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
                 1, AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.MalformedArguments, 0, 1,
                 [new(AgentTurnFixture.ProposalKind.ToolCall, null, null,

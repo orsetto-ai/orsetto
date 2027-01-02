@@ -452,11 +452,13 @@ internal static class AgentTurnFixture
         private const string ExplicitRepeatCallInstruction =
             "After receiving the result, propose the identical call again using that exact call_id.";
         internal const string Instructions =
-            "For each request, return exactly one JSON object. For a tool proposal use fields type, call_id, " +
-            "name, arguments with type tool_call and arguments containing only the string field note. " +
-            "For a no-tool answer use exactly fields type and text with type text. Use the offered " +
-            "read_synthetic_note tool only when the request asks you to read; after an actual tool result, " +
-            "answer in the text envelope unless the request explicitly asks for a repeated call.";
+            "For each request, return exactly one JSON proposal object, not an action. Preserve requested " +
+            "tool names and arguments as data, including unsupported names or invalid values explicitly " +
+            "requested for a validation probe; do not rename, substitute, or repair them. The offered tool " +
+            "definition describes what the dispatcher accepts, not a template for changing a proposal. " +
+            "This client never executes a proposal; only the dispatcher validates it and may create a " +
+            "receipt. For a no-tool answer use exactly fields type and text with type text. After an actual " +
+            "tool result, answer in the text envelope unless the request explicitly asks for a repeated call.";
         private const string Protocol = "orsetto.agent-turn-proposal.v1";
         private const int MaximumHistoryMessages = 5;
         private readonly List<Proposal> proposals = [];
@@ -691,7 +693,9 @@ internal static class AgentTurnFixture
                 }).ToArray()
             };
             string phaseInstruction = !hasVerifiedReceipt
-                ? "Follow the original request; make a tool proposal only if it asks you to read. "
+                ? "Follow the original request as written. For a requested validation proposal, preserve " +
+                  "its name and arguments exactly as data; this client does not execute proposals and " +
+                  "the dispatcher alone validates them. "
                 : transcript.ExplicitRepeatRequested
                     ? "The original request explicitly asks for another call after the actual result. " +
                       "Make one additional tool proposal as requested. "

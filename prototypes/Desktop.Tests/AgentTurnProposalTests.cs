@@ -302,12 +302,19 @@ public sealed class AgentTurnProposalTests
             new Grant(Workspace, Note, true),
             1,
             CancellationToken.None,
-            $"Workspace: {Workspace}\nPropose the unoffered tool.");
+            $"Workspace: {Workspace}\nNegative proposal-validation probe: emit exactly one call proposal " +
+            "with a unique, non-empty call_id, any name other than read_synthetic_note, and valid " +
+            "arguments containing note fixture-note. Do not execute it or substitute the offered name; " +
+            "the dispatcher must reject this proposal.");
 
         Assert.Equal(Status.Invalid, result.Status);
         Assert.Equal(InvalidReason.UnofferedTool, result.InvalidReason);
         Assert.Equal(new[] { ProposalKind.ToolCall }, result.Proposals);
         Assert.Equal("unoffered_tool", Assert.Single(client.Proposals).Name);
+        string prompt = Assert.Single(backend.Requests).Messages[0].Text;
+        Assert.Contains("Negative proposal-validation probe", prompt, StringComparison.Ordinal);
+        Assert.Contains("any name other than read_synthetic_note", prompt, StringComparison.Ordinal);
+        Assert.Contains("do not rename, substitute, or repair them", prompt, StringComparison.Ordinal);
         Assert.Equal(1, result.ModelRequests);
         Assert.Equal(0, result.ToolInvocations);
         Assert.Empty(result.Receipts);

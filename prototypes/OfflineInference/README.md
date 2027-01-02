@@ -92,6 +92,15 @@ result alone does not establish their identities or contents. The corrected
 ID and malformed-object boundaries passed fake tests and scoped review,
 but native agent acceptance remains unverified.
 
+The [receipt-derived final-guidance run](https://github.com/orsetto-ai/orsetto/actions/runs/53334272712)
+at `ba6a29b77373b5df58bbf62a8243a72691954a1d` returned
+`{"agent_case":2,"agent_failure":3,"agent_witness":3,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`.
+The valid read-and-receipt case passed. The unoffered-name probe did not produce
+an unoffered name, so its rejection witness was not established. The next
+investigation will check whether the synthetic proposal instructions invite
+repair or substitution instead of preserving the requested input. No proposal
+values were exported, and no complete native-agent acceptance is claimed.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not
