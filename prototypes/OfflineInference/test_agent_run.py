@@ -31,7 +31,7 @@ def observed_failure():
 
 def agent_container():
     info = container()
-    info["HostConfig"]["Memory"] = info["HostConfig"]["MemorySwap"] = 4 * 1024**3
+    info["HostConfig"]["Memory"] = info["HostConfig"]["MemorySwap"] = 6 * 1024**3
     info["Config"]["Cmd"] = ["--agent"]
     return info
 
@@ -124,6 +124,12 @@ class AgentProofTests(unittest.TestCase):
 
     def test_agent_command_requires_the_trained_offline_confinement(self):
         run.validate_container(agent_container(), True, True, agent=True)
+        for field in ("Memory", "MemorySwap"):
+            for memory in (0, 4 * 1024**3, 7 * 1024**3):
+                info = agent_container()
+                info["HostConfig"][field] = memory
+                with self.subTest(field=field, memory=memory), self.assertRaises(ValueError):
+                    run.validate_container(info, True, True, agent=True)
         for command in ("--trained", "--offline", "--positive"):
             info = agent_container()
             info["Config"]["Cmd"] = [command]
@@ -160,7 +166,8 @@ class AgentProofTests(unittest.TestCase):
                                               image="synthetic-image", model_directory=model, agent=True),
                              successful_result())
         self.assertEqual(calls[0][-2:], ("synthetic-image", "--agent"))
-        self.assertEqual(calls[0][calls[0].index("--memory") + 1], "4g")
+        self.assertEqual(calls[0][calls[0].index("--memory") + 1], "6g")
+        self.assertEqual(calls[0][calls[0].index("--memory-swap") + 1], "6g")
         self.assertLess(calls.index(("docker", "cp", f"{model}/.", f"{identifier}:/model")),
                         calls.index(("docker", "inspect", identifier)))
         self.assertLess(calls.index(("docker", "inspect", identifier)),

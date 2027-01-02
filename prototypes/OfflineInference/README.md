@@ -122,6 +122,15 @@ The next investigation will check the longer run's resource and SDK lifecycle
 boundary. This operational failure will not be counted as unsupported model
 generation or complete native acceptance.
 
+The source/fake lifecycle review found no definite C# retention defect:
+completed history, requests and streaming responses are cleared or disposed.
+It cannot establish native peak or retained memory. One subsequent agent-only
+experiment will use a fixed 6 GiB memory and memory-plus-swap limit, still with
+no swap, network, host mounts or added capabilities. Host validation will reject
+any other limit. The trained proof will remain at 4 GiB and the synthetic proof
+at 2 GiB. This will not establish a desktop hardware requirement or excuse
+another resource failure.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not

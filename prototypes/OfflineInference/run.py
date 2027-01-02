@@ -301,7 +301,7 @@ def command(*args, timeout=600):
 def validate_container(info, offline, trained=False, agent=False):
     require(type(agent) is bool and (not agent or (offline and trained)))
     host, config = info["HostConfig"], info["Config"]
-    memory = (4 if offline and trained else 2) * 1024**3
+    memory = (6 if agent else 4 if offline and trained else 2) * 1024**3
     require(host["Memory"] == memory and host["MemorySwap"] == memory)
     require(host["NetworkMode"] == "none" and host["LogConfig"]["Type"] == "none")
     require(host["Dns"] == ["127.0.0.1"] and config["Hostname"] == "orsetto-offline-proof")
@@ -448,7 +448,7 @@ def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=
     require_hosted_runner()
     require(type(agent) is bool and (not agent or (offline and trained)))
     require((model_directory is not None) == (trained and offline))
-    memory = "4g" if trained and offline else "2g"
+    memory = "6g" if agent else "4g" if trained and offline else "2g"
     identifier = None
     try:
         args = [
