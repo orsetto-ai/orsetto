@@ -165,6 +165,16 @@ It demonstrates partial text, cancellation, timeout, unavailability and failure;
 its output is not model inference. It will keep the send action unavailable while
 the synthetic backend is still cleaning up after a stopped request.
 
+On Windows, a manual check of this existing window through a disposable
+STAThread launcher observed Ctrl+Enter streaming partial text followed by
+"Scripted response complete." Timeout and Stop retained partial text and showed
+incomplete-response states. Send remained disabled during the disclosed busy
+cleanup state, then recovered; a subsequent request completed. The missing-model
+scenario identified the simulated "Orsetto-Demo" model as unavailable. The demo
+window was closed afterward. No native model or persistent draft journal was
+used. Screen-reader, scaling, translation and non-Windows UI checks were not
+performed; this is not evidence of native desktop integration.
+
 The 2.5.0 SDK can send a minimal ProcessInfo event even with nonessential telemetry
 disabled. The isolated containers do not establish production desktop
 no-egress, so the native SDK must not be wired into the app on that evidence.
