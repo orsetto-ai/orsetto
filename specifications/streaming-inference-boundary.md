@@ -98,7 +98,9 @@ without entering the loader; synthetic resolver/client tests cover that decision
 The loader also requires an exact SDK model ID match. A later
 [confined native run](https://github.com/orsetto-ai/orsetto/actions/runs/53308254481)
 passed this path for the pinned model and an invented missing name on Linux x64.
-It is not a desktop factory and does not establish user-cache availability.
+A [subsequent run](https://github.com/orsetto-ai/orsetto/actions/runs/53308860608)
+also verified the SDK's cached flag and expected registered directory before
+loading. This is not a desktop factory or a test of an SDK-downloaded user cache.
 
 A [later trained run](https://github.com/orsetto-ai/orsetto/actions/runs/53307057335)
 observed SDK terminal cancellation after a delivered update without holding
