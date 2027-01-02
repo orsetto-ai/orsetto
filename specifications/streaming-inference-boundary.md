@@ -27,6 +27,14 @@ registration index, but compatibility with the selected public-cache model and
 its runtime components remains unverified. These observations do not establish
 an egress boundary.
 
+In a Windows-only synthetic probe, an ordinary process successfully connected
+to two public IPv4 addresses on TCP port 443. A separate process launched in
+an AppContainer with zero token capabilities and no inherited handles received
+socket error 10013 for both connections. The disposable AppContainer profile
+was removed afterward. This is evidence for those direct TCP attempts only: it
+does not establish DNS, IPv6, UDP, IPC, brokered transfers or SDK isolation.
+The probe did not initialize Foundry, run a model or change firewall settings.
+
 The backend contract requires serialized updates and a task that completes only
 after the underlying producer and per-request cleanup have finished. The wrapper
 preserves update order with bounded buffering, exposes completion or a sanitized
