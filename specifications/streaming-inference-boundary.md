@@ -48,9 +48,12 @@ A separate synthetic WinHTTP HTTPS `HEAD` request returned HTTP 200 outside
 the container. With automatic-proxy mode selected, the zero-capability
 AppContainer child failed at `WinHttpSendRequest` with error 12007 (name not
 resolved). The test disabled cookies, redirects and automatic authentication
-and supplied no credentials. It did not capture traffic or establish whether
-proxy discovery or PAC retrieval occurred, so it does not prove that those
-paths, other brokers or the SDK are isolated.
+and supplied no credentials. A second request to an HTTPS IP literal returned
+HTTP 301 outside without following the redirect and failed inside with error
+12029 (cannot connect); certificate validation remained enabled. The tests did
+not capture traffic or establish whether proxy discovery or PAC retrieval
+occurred, so they do not prove that those paths, other brokers or the SDK
+are isolated.
 
 The backend contract requires serialized updates and a task that completes only
 after the underlying producer and per-request cleanup have finished. The wrapper
