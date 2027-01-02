@@ -10,7 +10,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../OfflineInference/InitializationDiagnostics.cs" Link="InitializationDiagnostics.cs" />
+    <Compile Include="../OfflineInference/BoundedAgentTurn.cs" Link="BoundedAgentTurn.cs" />
     <Compile Include="../OfflineInference/Program.cs" Link="OfflineInferenceProgram.cs" />
+    <Compile Include="../OfflineInference/LocalAgentProof.cs" Link="LocalAgentProof.cs" />
     <Compile Include="../OfflineInference/TrainedProof.cs" Link="TrainedProof.cs" />
     <None Include="../OfflineInference/run.py" Link="OfflineInference/run.py"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

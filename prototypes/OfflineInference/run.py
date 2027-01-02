@@ -44,9 +44,14 @@ TRAINED_RESULT_KEYS = {
     "native_timeout_won", "native_timeout_cleanup_ms", "native_timeout_recovery",
     "cached_restart_resolved", "cached_restart_turn",
 }
+AGENT_SUCCESS_FLAGS = {
+    "agent_valid", "agent_invalid", "agent_malformed", "agent_repeated", "agent_missing", "agent_denied",
+}
+AGENT_RESULT_KEYS = {"passed", "stage", "error", "agent_model_requests", "agent_tool_invocations"} | AGENT_SUCCESS_FLAGS
 SDK_ERROR_CATEGORIES = frozenset(range(9))
 MANAGED_ERROR_CATEGORIES = frozenset(range(5))
-NATIVE_FAILURE_STAGES = {0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+AGENT_FAILURE_STAGES = {0, 2, 4, 16, 17, 18}
+NATIVE_FAILURE_STAGES = {0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}
 HOST_STAGES = {20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36, 40, 41}
 
 
@@ -241,7 +246,8 @@ def command(*args, timeout=600):
                           stderr=subprocess.PIPE, timeout=timeout, env=environment).stdout
 
 
-def validate_container(info, offline, trained=False):
+def validate_container(info, offline, trained=False, agent=False):
+    require(type(agent) is bool and (not agent or (offline and trained)))
     host, config = info["HostConfig"], info["Config"]
     memory = (4 if offline and trained else 2) * 1024**3
     require(host["Memory"] == memory and host["MemorySwap"] == memory)
@@ -264,10 +270,12 @@ def validate_container(info, offline, trained=False):
     require(environment["HOME"] == "/state" and environment["DOTNET_EnableDiagnostics"] == "0")
     require(environment["ORSETTO_OFFLINE_PROOF"] == "1")
     require(config["Entrypoint"] == ["dotnet", "/app/OfflineInference.dll"])
-    require(config["Cmd"] == [("--trained" if trained else "--offline") if offline else "--positive"])
+    mode = "--agent" if agent else "--trained" if trained else "--offline"
+    require(config["Cmd"] == [mode if offline else "--positive"])
 
 
-def read_result(archive, offline, trained=False):
+def read_result(archive, offline, trained=False, agent=False):
+    require(type(agent) is bool and (not agent or (offline and trained)))
     require(len(archive) < 32768)
     with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
         members = bundle.getmembers()
@@ -275,7 +283,8 @@ def read_result(archive, offline, trained=False):
         source = bundle.extractfile(members[0])
         require(source is not None)
         result = json.loads(source.read())
-    require(type(result) is dict and set(result) <= RESULT_KEYS | (TRAINED_RESULT_KEYS if trained else set())
+    expected_keys = AGENT_RESULT_KEYS if agent else RESULT_KEYS | (TRAINED_RESULT_KEYS if trained else set())
+    require(type(result) is dict and set(result) <= expected_keys
             | {"sdk_error_category", "managed_error_category"})
     require(all(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 2**53
                 for value in result.values()))
@@ -288,7 +297,8 @@ def read_result(archive, offline, trained=False):
         require(result.get("sdk_error_category") == 0 and type(result["managed_error_category"]) is int
                 and result["managed_error_category"] in MANAGED_ERROR_CATEGORIES)
     if result["passed"] == 0:
-        require(result.get("stage") in (NATIVE_FAILURE_STAGES if offline else {0, 1}))
+        stages = AGENT_FAILURE_STAGES if agent else NATIVE_FAILURE_STAGES - {16, 17, 18} if offline else {0, 1}
+        require(result.get("stage") in stages)
         require(result.get("stage") not in {13, 14, 15} or trained)
         require(result.get("error") in {1, 2, 3, 4})
         names = ["passed", "stage", "error"]
@@ -296,7 +306,11 @@ def read_result(archive, offline, trained=False):
         return {name: int(result[name]) for name in names}
     require(result.get("error") == 0 and result.get("stage") == (3 if offline else 1))
     if offline:
-        require(set(result) == RESULT_KEYS | (TRAINED_RESULT_KEYS if trained else set()))
+        require(set(result) == expected_keys)
+        if agent:
+            require(all(result[name] == 1 for name in AGENT_SUCCESS_FLAGS))
+            require(result["agent_model_requests"] == 8 and result["agent_tool_invocations"] == 2)
+            return result
         require(result["updates"] >= (1 if trained else 2) and result["terminal_results"] == 1)
         require(all(result[name] == 1 for name in ("second_turn", "busy_rejected", "unavailable_model")))
         require(result["first_token_ms"] <= result["completion_ms"] < (180000 if trained else 15000))
@@ -343,7 +357,7 @@ def inspect_oom(identifier):
     return {b"true": 1, b"false": 2}.get(value, 0)
 
 
-def read_container_result(identifier, exit_code, offline, trained):
+def read_container_result(identifier, exit_code, offline, trained, agent=False):
     categories = {
         "container_category": 1 if not offline else (3 if trained else 2),
         "exit_category": classify_exit(exit_code),
@@ -355,13 +369,14 @@ def read_container_result(identifier, exit_code, offline, trained):
             categories.update(oom_category=inspect_oom(identifier), exit_detail=classify_exit_detail(exit_code))
         raise ProofFailure(34, 5, artifact_category=1, **categories) from None
     try:
-        return read_result(archive, offline, trained)
+        return read_result(archive, offline, trained, agent=agent)
     except Exception:
         raise ProofFailure(34, 5, artifact_category=2, **categories) from None
 
 
-def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=None):
+def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=None, agent=False):
     require_hosted_runner()
+    require(type(agent) is bool and (not agent or (offline and trained)))
     require((model_directory is not None) == (trained and offline))
     memory = "4g" if trained and offline else "2g"
     identifier = None
@@ -377,7 +392,8 @@ def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=
         ]
         if offline:
             args += ["--security-opt", f"seccomp={seccomp}"]
-        args += [image, ("--trained" if trained else "--offline") if offline else "--positive"]
+        mode = "--agent" if agent else "--trained" if trained else "--offline"
+        args += [image, mode if offline else "--positive"]
         with phase(30):
             identifier = command(*args).decode("ascii").strip()
             require(len(identifier) == 64 and all(c in "0123456789abcdef" for c in identifier))
@@ -385,13 +401,13 @@ def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=
             if model_directory is not None:
                 command("docker", "cp", f"{model_directory}/.", f"{identifier}:/model", timeout=120)
             info = json.loads(command("docker", "inspect", identifier))[0]
-            validate_container(info, offline, trained)
+            validate_container(info, offline, trained, agent=agent)
         # This is the first start of the container, after inspecting its settings.
         with phase(32):
             command("docker", "start", identifier, timeout=30)
         with phase(33):
             exit_code = command("docker", "wait", identifier, timeout=720 if trained else 120).strip()
-        result = read_container_result(identifier, exit_code, offline, trained)
+        result = read_container_result(identifier, exit_code, offline, trained, agent=agent)
         if result["passed"] == 0:
             raise ProofFailure(result["stage"], result["error"], result.get("sdk_error_category"),
                                result.get("managed_error_category"))
@@ -422,7 +438,8 @@ def main():
             (context / "model").mkdir()
             (context / "docker-config").mkdir()
             for name in ("OfflineInference.csproj", "NuGet.Config", "Program.cs", "TrainedProof.cs",
-                         "InitializationDiagnostics.cs", "packages.lock.json"):
+                         "InitializationDiagnostics.cs", "BoundedAgentTurn.cs", "LocalAgentProof.cs",
+                         "packages.lock.json"):
                 source = root / name
                 require(source.is_file() and not source.is_symlink())
                 shutil.copyfile(source, context / "OfflineInference" / name)

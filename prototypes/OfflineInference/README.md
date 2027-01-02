@@ -22,6 +22,25 @@ first-token time, completion time and memory. The recorded timings do not
 establish a universal native-computation bound. Process restart, native desktop
 integration and SDK-downloaded public caches are not claimed by this prototype.
 
+## Separate bounded-agent proof
+
+The proposed `agent_run.py --run` mode will address issue #29 under epic #8,
+using the same pinned public trained model and confined image described below.
+The manual workflow's `agent` choice will require both `authorized` and
+`trained_authorized`; the default will remain the synthetic streaming proof.
+The connected host will acquire only the public inputs and build dependencies.
+Agent execution and model output will remain inside the offline container.
+
+The [bounded-agent checkpoint](../../specifications/agent-turn-checkpoint.md)
+will describe the non-invoking client, strict proposal parser, immutable grant
+and actual synthetic read receipt. Separate valid, unoffered-name, malformed,
+repeated, missing-tool and denied cases will be required. The numeric artifact
+will require all six witnesses, eight actual model requests and two actual tool
+invocations; no streaming-proof metric will substitute for agent evidence.
+Stages 16, 17 and 18 will identify initialization, cases and cleanup respectively.
+Neither another proof's success nor fabricated model text will establish a
+successful agent action. Native verification of this new mode is pending.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not

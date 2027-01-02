@@ -1,0 +1,185 @@
+import io
+import json
+import tempfile
+import unittest
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import run
+import trained_run
+from test_run import archive, container
+
+
+def successful_result():
+    return {
+        "passed": 1, "stage": 3, "error": 0,
+        "agent_valid": 1, "agent_invalid": 1, "agent_malformed": 1,
+        "agent_repeated": 1, "agent_missing": 1, "agent_denied": 1,
+        "agent_model_requests": 8, "agent_tool_invocations": 2,
+    }
+
+
+def agent_container():
+    info = container()
+    info["HostConfig"]["Memory"] = info["HostConfig"]["MemorySwap"] = 4 * 1024**3
+    info["Config"]["Cmd"] = ["--agent"]
+    return info
+
+
+class AgentProofTests(unittest.TestCase):
+    def test_success_requires_all_case_witnesses_and_exact_actual_counts(self):
+        self.assertEqual(run.read_result(archive(successful_result()), True, True, agent=True),
+                         successful_result())
+        mutations = []
+        for flag in run.AGENT_SUCCESS_FLAGS:
+            mutations.extend(({**successful_result(), flag: value} for value in (0, 2, True)))
+            missing = successful_result()
+            del missing[flag]
+            mutations.append(missing)
+        for key, values in {
+            "agent_model_requests": (7, 9, 8.5, 19),
+            "agent_tool_invocations": (0, 1, 3, 2.5),
+            "stage": (1, 17), "error": (1,),
+        }.items():
+            mutations.extend(({**successful_result(), key: value} for value in values))
+        mutations.append({**successful_result(), "provider_output": "synthetic private output"})
+        mutations.append({**successful_result(), "updates": 9})
+        for result in mutations:
+            with self.subTest(result=result), self.assertRaises(ValueError):
+                run.read_result(archive(result), True, True, agent=True)
+
+    def test_agent_artifacts_and_failure_stages_are_not_accepted_by_other_modes(self):
+        for trained in (False, True):
+            with self.subTest(trained=trained), self.assertRaises(ValueError):
+                run.read_result(archive(successful_result()), True, trained)
+            for stage in (16, 17, 18):
+                result = {"passed": 0, "stage": stage, "error": 4}
+                with self.subTest(trained=trained, stage=stage), self.assertRaises(ValueError):
+                    run.read_result(archive(result), True, trained)
+                self.assertEqual(run.read_result(archive(result), True, True, agent=True), result)
+        for stage in (13, 14, 15):
+            with self.subTest(stage=stage), self.assertRaises(ValueError):
+                run.read_result(archive({"passed": 0, "stage": stage, "error": 4}),
+                                True, True, agent=True)
+
+    def test_agent_command_requires_the_trained_offline_confinement(self):
+        run.validate_container(agent_container(), True, True, agent=True)
+        for command in ("--trained", "--offline", "--positive"):
+            info = agent_container()
+            info["Config"]["Cmd"] = [command]
+            with self.subTest(command=command), self.assertRaises(ValueError):
+                run.validate_container(info, True, True, agent=True)
+        with self.assertRaises(ValueError):
+            run.validate_container(agent_container(), True, True)
+        for offline, trained, agent in ((False, True, True), (True, False, True), (True, True, 1)):
+            with self.subTest(offline=offline, trained=trained, agent=agent), \
+                    patch.object(run, "require_hosted_runner"), patch.object(run, "command") as command:
+                with self.assertRaises(ValueError):
+                    run.run_container("synthetic-policy", offline, trained=trained, agent=agent)
+                command.assert_not_called()
+
+    def test_model_copy_and_confinement_inspection_precede_agent_start(self):
+        calls = []
+        identifier = "a" * 64
+        model = Path("synthetic-model")
+
+        def command(*args, **kwargs):
+            calls.append(args)
+            if args[1] == "create":
+                return identifier.encode("ascii")
+            if args[1] == "inspect":
+                return json.dumps([agent_container()]).encode("ascii")
+            if args[1] == "wait":
+                return b"0"
+            if args[1] == "cp" and args[-1] == "-":
+                return archive(successful_result())
+            return b""
+
+        with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=command):
+            self.assertEqual(run.run_container("synthetic-policy", True, trained=True,
+                                              image="synthetic-image", model_directory=model, agent=True),
+                             successful_result())
+        self.assertEqual(calls[0][-2:], ("synthetic-image", "--agent"))
+        self.assertEqual(calls[0][calls[0].index("--memory") + 1], "4g")
+        self.assertLess(calls.index(("docker", "cp", f"{model}/.", f"{identifier}:/model")),
+                        calls.index(("docker", "inspect", identifier)))
+        self.assertLess(calls.index(("docker", "inspect", identifier)),
+                        calls.index(("docker", "start", identifier)))
+        self.assertEqual(calls[-1], ("docker", "rm", "--force", "--volumes", identifier))
+
+    def test_native_agent_failure_stays_numeric_and_container_is_removed(self):
+        failure = {"passed": 0, "stage": 17, "error": 1}
+        calls = []
+        identifier = "a" * 64
+
+        def command(*args, **kwargs):
+            calls.append(args)
+            if args[1] == "create":
+                return identifier.encode("ascii")
+            if args[1] == "inspect":
+                return json.dumps([agent_container()]).encode("ascii")
+            if args[1] == "wait":
+                return b"1"
+            if args[1] == "cp" and args[-1] == "-":
+                return archive(failure)
+            return b""
+
+        with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=command):
+            with self.assertRaises(run.ProofFailure) as caught:
+                run.run_container("synthetic-policy", True, trained=True,
+                                  model_directory=Path("synthetic-model"), agent=True)
+        self.assertEqual(caught.exception.report(), {**failure, "cleanup_failed": 0})
+        self.assertEqual(calls[-1], ("docker", "rm", "--force", "--volumes", identifier))
+
+    def test_agent_entrypoint_rejects_unknown_arguments_before_acquisition(self):
+        for arguments in ([], ["--run", "--agent"], ["--run", "synthetic-command"]):
+            output, errors = io.StringIO(), io.StringIO()
+            with self.subTest(arguments=arguments), \
+                    patch.object(trained_run.sys, "argv", ["agent_run.py", *arguments]), \
+                    patch.object(run, "require_hosted_runner") as hosted, \
+                    patch.object(trained_run, "fetch") as fetch, patch.object(run, "command") as command, \
+                    redirect_stdout(output), redirect_stderr(errors):
+                self.assertEqual(trained_run.entrypoint(agent=True), 1)
+                self.assertEqual(json.loads(errors.getvalue()),
+                                 {"passed": 0, "stage": 20, "error": 1, "cleanup_failed": 0})
+                self.assertEqual(output.getvalue(), "")
+                hosted.assert_not_called()
+                fetch.assert_not_called()
+                command.assert_not_called()
+
+    def test_agent_orchestration_keeps_positive_control_separate_and_cleans_public_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "OfflineInference"
+            desktop = Path(directory) / "Desktop"
+            root.mkdir()
+            desktop.mkdir()
+            for name in ("OfflineInference.csproj", "NuGet.Config", "Program.cs", "TrainedProof.cs",
+                         "InitializationDiagnostics.cs", "BoundedAgentTurn.cs", "LocalAgentProof.cs",
+                         "packages.lock.json", "Dockerfile.trained"):
+                (root / name).write_text("synthetic build input", encoding="utf-8")
+            for name in ("StreamingChatClient.cs", "FoundryLocalStreamingBackend.cs"):
+                (desktop / name).write_text("synthetic build input", encoding="utf-8")
+            output = io.StringIO()
+            with patch.object(trained_run, "__file__", str(root / "trained_run.py")), \
+                    patch.object(trained_run.sys, "argv", ["agent_run.py", "--run"]), \
+                    patch.object(run, "require_hosted_runner"), \
+                    patch.object(trained_run, "acquisition_deadline", return_value=nullcontext()), \
+                    patch.object(trained_run, "fetch") as fetch, patch.object(run, "command") as command, \
+                    patch.object(run, "run_container", side_effect=[
+                        {"passed": 1, "stage": 1, "error": 0}, successful_result()]) as execute, \
+                    redirect_stdout(output):
+                trained_run.main(agent=True)
+            self.assertEqual(fetch.call_count, len(trained_run.ASSETS))
+            positive, native = execute.call_args_list
+            self.assertFalse(positive.kwargs["offline"])
+            self.assertNotIn("agent", positive.kwargs)
+            self.assertTrue(native.kwargs["offline"] and native.kwargs["trained"] and native.kwargs["agent"])
+            self.assertEqual(native.kwargs["model_directory"], root / ".proof-context" / "model")
+            self.assertEqual(json.loads(output.getvalue()), successful_result())
+            self.assertFalse((root / ".proof-context").exists())
+            self.assertEqual(command.call_args_list[-1].args[:3], ("docker", "image", "rm"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,508 @@
+using System.Text.Json;
+using System.Text;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+
+namespace Desktop.Tests;
+
+// This dispatcher is compiled into the disposable inference harness and its tests only.
+internal static class AgentTurnFixture
+{
+    internal const string Model = "synthetic-model";
+    internal const string Agent = "synthetic-agent";
+    internal const string Instructions = "Use only the offered synthetic read-only tool.";
+    internal const string Workspace = "synthetic-workspace";
+    internal const string Tool = "read_synthetic_note";
+    private const string ToolDescription = "Read the single synthetic note.";
+    internal const string Note = "fixture-note";
+    internal const string Contents = "Synthetic note contents.";
+
+    internal enum Status { Success, Empty, MissingTool, Invalid, Denied, BudgetExhausted }
+    internal enum InvalidReason
+    {
+        None, MalformedProposal, MultipleMessages, EmptyContents, MultipleContents, UnsupportedContent,
+        CallException, InformationalCall, InvalidCallId, RepeatedCallId, UnofferedTool, MalformedArguments
+    }
+    internal enum ProposalKind
+    {
+        ToolCall, PlainText, MalformedJson, DuplicateField, InvalidEnvelope, MalformedArguments, Oversize
+    }
+
+    internal sealed record Receipt(string CallId, string Workspace, string Note, string Result);
+    internal sealed record Result(
+        Status Status,
+        string? Text,
+        IReadOnlyList<Receipt> Receipts,
+        InvalidReason InvalidReason,
+        int ModelRequests,
+        int ToolInvocations,
+        IReadOnlyList<ProposalKind> Proposals);
+    internal sealed record Proposal(ProposalKind Kind, string? Text, string? CallId, string? Name, string? Note);
+
+    internal sealed class Grant(string workspace, string note, bool allowed)
+    {
+        internal bool Allows(string requestedWorkspace, string requestedNote) =>
+            allowed && workspace == requestedWorkspace && note == requestedNote;
+    }
+
+    private sealed class SyntheticWorkspace(
+        Grant grant, ScriptedClient? scriptedObserver, LocalProposalClient? localObserver)
+    {
+        internal int ReadCount { get; private set; }
+
+        internal Receipt? Read(string workspace, string note, string callId, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (workspace != Workspace || note != Note || !grant.Allows(workspace, note))
+                return null;
+            ReadCount++;
+            if (scriptedObserver is not null) scriptedObserver.ReadCount++;
+            localObserver?.RecordToolInvocation();
+            return new Receipt(callId, workspace, note, Contents);
+        }
+    }
+
+    private sealed class Declaration : AIFunctionDeclaration
+    {
+        private static readonly JsonElement Schema = JsonSerializer.SerializeToElement(new
+        {
+            type = "object",
+            properties = new { note = new { type = "string", @enum = new[] { Note } } },
+            required = new[] { "note" },
+            additionalProperties = false
+        });
+
+        public override string Name => Tool;
+        public override string Description => ToolDescription;
+        public override JsonElement JsonSchema => Schema;
+    }
+
+    internal static Task<Result> RunAsync(
+        ScriptedClient client, Grant grant, int budget, CancellationToken token, string? request = null) =>
+        RunBoundAsync(client, grant, budget, token, request);
+
+    internal static Task<Result> RunAsync(
+        LocalProposalClient client, Grant grant, int budget, CancellationToken token, string request) =>
+        RunBoundAsync(client, grant, budget, token, request);
+
+    private static async Task<Result> RunBoundAsync(
+        IChatClient client, Grant grant, int budget, CancellationToken token, string? request)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(grant);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(budget);
+        if (budget > 3) throw new ArgumentOutOfRangeException(nameof(budget));
+        if (client is not ScriptedClient and not LocalProposalClient)
+            throw new ArgumentException("Only proof-owned clients are accepted.", nameof(client));
+
+        string agentName = client is LocalProposalClient local ? LocalProposalClient.AgentName : Agent;
+        string modelId = client is LocalProposalClient native ? native.ModelId : Model;
+        string instructions = client is LocalProposalClient protocol ? LocalProposalClient.Instructions : Instructions;
+        var declaration = new Declaration();
+        var options = new ChatOptions { ModelId = modelId, Instructions = instructions, Tools = [declaration] };
+        var agent = new ChatClientAgent(client, new ChatClientAgentOptions
+        {
+            Name = agentName,
+            UseProvidedChatClientAsIs = true,
+            ChatOptions = options
+        });
+        if (agent.Name != agentName || agent.Instructions != instructions ||
+            !ReferenceEquals(agent.ChatClient, client))
+            throw new InvalidOperationException("Agent binding failed.");
+
+        if (client is ScriptedClient scripted)
+            scripted.BoundAgentName = agent.Name;
+        else
+            ((LocalProposalClient)client).Bind(agent.Name);
+
+        string initialRequest = request ?? $"Workspace: {Workspace}";
+        if (initialRequest.Length is 0 or > 1024)
+            throw new ArgumentOutOfRangeException(nameof(request));
+
+        var messages = new List<ChatMessage> { new(ChatRole.User, initialRequest) };
+        var receipts = new List<Receipt>();
+        var proposals = new List<ProposalKind>();
+        var workspace = new SyntheticWorkspace(grant, client as ScriptedClient, client as LocalProposalClient);
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+
+        Result Finish(Status status, string? text = null, InvalidReason reason = InvalidReason.None) =>
+            new(status, text, receipts.ToArray(), reason, client switch
+            {
+                ScriptedClient scriptedClient => scriptedClient.Requests.Count,
+                LocalProposalClient localClient => localClient.RequestCount,
+                _ => 0
+            }, workspace.ReadCount, proposals.ToArray());
+
+        for (int turn = 0; turn < budget; turn++)
+        {
+            token.ThrowIfCancellationRequested();
+            var response = await agent.RunAsync(messages, cancellationToken: token);
+            if (client is LocalProposalClient localClient)
+            {
+                Proposal proposal = localClient.LastProposal
+                    ?? throw new InvalidOperationException("Local proposal evidence was unavailable.");
+                proposals.Add(proposal.Kind);
+                if (proposal.Kind is not (ProposalKind.ToolCall or ProposalKind.PlainText))
+                    return Finish(Status.Invalid, reason: InvalidReason.MalformedProposal);
+            }
+
+            if (response.Messages.Count != 1 || response.Messages[0].Role != ChatRole.Assistant)
+                return Finish(Status.Invalid, reason: InvalidReason.MultipleMessages);
+            var message = response.Messages[0];
+            if (message.Contents.Count == 0)
+                return Finish(Status.Empty, reason: InvalidReason.EmptyContents);
+            if (message.Contents.Count != 1)
+                return Finish(Status.Invalid, reason: InvalidReason.MultipleContents);
+            if (message.Contents[0] is TextContent text)
+                return string.IsNullOrWhiteSpace(text.Text)
+                    ? Finish(Status.Empty)
+                    : Finish(receipts.Count == 0 ? Status.MissingTool : Status.Success, text.Text);
+            if (message.Contents[0] is not FunctionCallContent call)
+                return Finish(Status.Invalid, reason: InvalidReason.UnsupportedContent);
+            if (call.Exception is not null)
+                return Finish(Status.Invalid, reason: InvalidReason.CallException);
+            if (call.InformationalOnly)
+                return Finish(Status.Invalid, reason: InvalidReason.InformationalCall);
+            if (string.IsNullOrWhiteSpace(call.CallId))
+                return Finish(Status.Invalid, reason: InvalidReason.InvalidCallId);
+            if (!ids.Add(call.CallId))
+                return Finish(Status.Invalid, reason: InvalidReason.RepeatedCallId);
+            if (call.Name != Tool)
+                return Finish(Status.Invalid, reason: InvalidReason.UnofferedTool);
+            if (call.Arguments is not { Count: 1 } arguments ||
+                arguments.Keys.Single() != "note" ||
+                !arguments.TryGetValue("note", out var value) ||
+                value is not string note || note != Note)
+                return Finish(Status.Invalid, reason: InvalidReason.MalformedArguments);
+
+            var receipt = workspace.Read(Workspace, note, call.CallId, token);
+            if (receipt is null) return Finish(Status.Denied);
+            receipts.Add(receipt);
+            messages.Add(message);
+            messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, receipt.Result)]));
+        }
+
+        return Finish(Status.BudgetExhausted);
+    }
+
+    internal static Proposal ParseProposal(string output)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        if (output.Length > 8192)
+            return new(ProposalKind.Oversize, null, null, null, null);
+
+        string candidate = output.Trim();
+        if (candidate.Length == 0)
+            return new(ProposalKind.PlainText, output, null, null, null);
+
+        char first = candidate[0];
+        if (first is not ('{' or '[' or '"' or '-' or >= '0' and <= '9') &&
+            !candidate.StartsWith("true", StringComparison.Ordinal) &&
+            !candidate.StartsWith("false", StringComparison.Ordinal) &&
+            !candidate.StartsWith("null", StringComparison.Ordinal))
+            return new(ProposalKind.PlainText, output, null, null, null);
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(candidate, new JsonDocumentOptions
+            {
+                AllowTrailingCommas = false,
+                CommentHandling = JsonCommentHandling.Disallow,
+                MaxDepth = 4
+            });
+        }
+        catch (JsonException)
+        {
+            return new(ProposalKind.MalformedJson, null, null, null, null);
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return new(ProposalKind.InvalidEnvelope, null, null, null, null);
+
+            Dictionary<string, JsonElement> fields = [];
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (!fields.TryAdd(property.Name, property.Value))
+                    return new(ProposalKind.DuplicateField, null, null, null, null);
+            }
+            if (!fields.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(["type", "call_id", "name", "arguments"]) ||
+                !ReadString(fields, "type", out string type) || type != "tool_call" ||
+                !ReadString(fields, "call_id", out string callId) || string.IsNullOrWhiteSpace(callId) ||
+                callId.Length > 64 || callId.Any(char.IsControl) ||
+                !ReadString(fields, "name", out string name) || string.IsNullOrWhiteSpace(name) ||
+                name.Length > 64 || name.Any(char.IsControl))
+                return new(ProposalKind.InvalidEnvelope, null, null, null, null);
+
+            JsonElement arguments = fields["arguments"];
+            if (arguments.ValueKind != JsonValueKind.Object)
+                return new(ProposalKind.MalformedArguments, null, null, null, null);
+            Dictionary<string, JsonElement> argumentFields = [];
+            foreach (var property in arguments.EnumerateObject())
+            {
+                if (!argumentFields.TryAdd(property.Name, property.Value))
+                    return new(ProposalKind.DuplicateField, null, null, null, null);
+            }
+            if (argumentFields.Count != 1 || !argumentFields.TryGetValue("note", out JsonElement noteValue) ||
+                noteValue.ValueKind != JsonValueKind.String)
+                return new(ProposalKind.MalformedArguments, null, null, null, null);
+
+            string note = noteValue.GetString() ?? string.Empty;
+            return new(ProposalKind.ToolCall, null, callId, name, note);
+        }
+    }
+
+    private static bool ReadString(Dictionary<string, JsonElement> fields, string name, out string value)
+    {
+        value = string.Empty;
+        if (!fields.TryGetValue(name, out JsonElement element) || element.ValueKind != JsonValueKind.String)
+            return false;
+        value = element.GetString() ?? string.Empty;
+        return true;
+    }
+
+    // The scripted fake remains intentionally non-invoking.
+    internal sealed class ScriptedClient(params ChatResponse[] responses) : IChatClient
+    {
+        private int index;
+        internal string? BoundAgentName { get; set; }
+        internal int ReadCount { get; set; }
+        internal Action? BeforeResponse { get; set; }
+        internal List<(ChatMessage[] Messages, ChatOptions? Options)> Requests { get; } = [];
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Requests.Add((messages.ToArray(), options));
+            if (index >= responses.Length) throw new InvalidOperationException("Synthetic response script exhausted.");
+            BeforeResponse?.Invoke();
+            return Task.FromResult(responses[index++]);
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("Streaming is outside this fixture.");
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+        public void Dispose() { }
+    }
+
+    // This adapter projects only verified synthetic history onto the text-only native client.
+    // It never invokes a tool; the shared dispatcher owns every action and receipt.
+    internal sealed class LocalProposalClient : IChatClient, IAsyncDisposable
+    {
+        internal const string AgentName = "orsetto-local-agent-turn";
+        internal const string Instructions =
+            "For each request, return either plain text with no tool action, or exactly one JSON object " +
+            "with fields type, call_id, name, arguments. A tool proposal uses type tool_call and arguments " +
+            "containing only the string field note. Use the offered read_synthetic_note tool only when the " +
+            "request asks you to read; after an actual tool result, answer in plain text unless the request " +
+            "explicitly asks for a repeated call.";
+        private const string Protocol = "orsetto.agent-turn-proposal.v1";
+        private const int MaximumHistoryMessages = 5;
+        private readonly List<Proposal> proposals = [];
+        private readonly StreamingChatClient inference;
+        private string? boundAgentName;
+        private int active;
+        private bool disposed;
+
+        internal LocalProposalClient(StreamingChatClient inference, string modelId)
+        {
+            ArgumentNullException.ThrowIfNull(inference);
+            ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
+            if (modelId != TrainedProof.ModelId)
+                throw new ArgumentException("The local proof accepts only its named model.", nameof(modelId));
+            this.inference = inference;
+            ModelId = modelId;
+        }
+
+        internal string ModelId { get; }
+        internal int RequestCount { get; private set; }
+        internal int ToolInvocationCount { get; private set; }
+        internal Proposal? LastProposal { get; private set; }
+        internal IReadOnlyList<Proposal> Proposals => proposals.ToArray();
+
+        internal void Bind(string agentName)
+        {
+            if (agentName != AgentName)
+                throw new InvalidOperationException("Local agent identity binding failed.");
+            boundAgentName = agentName;
+            RequestCount = 0;
+            ToolInvocationCount = 0;
+            proposals.Clear();
+            LastProposal = null;
+        }
+
+        internal void RecordToolInvocation() => ToolInvocationCount++;
+
+        public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Interlocked.Exchange(ref active, 1) != 0)
+                throw new InferenceBusyException();
+            try
+            {
+                if (boundAgentName != AgentName)
+                    throw new InvalidOperationException("Local agent was not bound.");
+                ValidateOptions(options);
+                var transcript = ProjectHistory(messages);
+                string prompt = CreatePrompt(transcript);
+                RequestCount++;
+                StringBuilder outputBuilder = new();
+                bool oversized = false;
+                await foreach (ChatResponseUpdate update in inference.GetStreamingResponseAsync(
+                    [new ChatMessage(ChatRole.User, prompt)], cancellationToken: cancellationToken))
+                {
+                    if (update.Contents.Any(content => content is not TextContent))
+                        throw new InferenceFailedException();
+                    if (oversized) continue;
+                    string chunk = update.Text;
+                    if (chunk.Length > 8192 - outputBuilder.Length)
+                    {
+                        oversized = true;
+                        outputBuilder.Clear();
+                        continue;
+                    }
+                    outputBuilder.Append(chunk);
+                }
+                await inference.WhenIdleAsync().WaitAsync(TrainedProof.TurnLimit, cancellationToken);
+                string output = outputBuilder.ToString();
+                Proposal proposal = oversized
+                    ? new Proposal(ProposalKind.Oversize, null, null, null, null)
+                    : ParseProposal(output);
+                Proposal evidence = proposal with { Text = null };
+                LastProposal = evidence;
+                proposals.Add(evidence);
+                if (proposal.Kind != ProposalKind.ToolCall)
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, [new TextContent(output)]));
+
+                var call = new FunctionCallContent(proposal.CallId!, proposal.Name!,
+                    new Dictionary<string, object?> { ["note"] = proposal.Note });
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]));
+            }
+            finally
+            {
+                Volatile.Write(ref active, 0);
+            }
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("The local proof uses bounded complete responses only.");
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            inference.Dispose();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (disposed) return;
+            disposed = true;
+            await inference.DisposeAsync();
+        }
+
+        private void ValidateOptions(ChatOptions? options)
+        {
+            if (options is null || options.ModelId != ModelId || options.Instructions != Instructions ||
+                options.Tools is not { Count: 1 } ||
+                options.Tools[0] is not AIFunctionDeclaration declaration ||
+                declaration is AIFunction || declaration.Name != Tool ||
+                declaration.Description != ToolDescription ||
+                declaration.JsonSchema.GetRawText() != new Declaration().JsonSchema.GetRawText() ||
+                options.ConversationId is not null || options.Temperature is not null ||
+                options.MaxOutputTokens is not null || options.TopP is not null || options.TopK is not null ||
+                options.FrequencyPenalty is not null || options.PresencePenalty is not null ||
+                options.Seed is not null || options.Reasoning is not null || options.ResponseFormat is not null ||
+                options.StopSequences is { Count: > 0 } || options.AllowMultipleToolCalls is not null ||
+                options.ToolMode is not null || options.AllowBackgroundResponses is not null ||
+                options.ContinuationToken is not null || options.RawRepresentationFactory is not null ||
+                options.AdditionalProperties is { Count: > 0 })
+                throw new InvalidOperationException("Local chat options do not match the fixed proof binding.");
+        }
+
+        private static (string Request, List<(string CallId, string Name, string Note, string Result)> Calls)
+            ProjectHistory(IEnumerable<ChatMessage> messages)
+        {
+            ChatMessage[] history = messages.ToArray();
+            if (history.Length is < 1 or > MaximumHistoryMessages ||
+                history[0].Role != ChatRole.User ||
+                history[0].Contents.Count != 1 ||
+                history[0].Contents[0] is not TextContent initial ||
+                initial.Text.Length is 0 or > 1024 ||
+                !initial.Text.StartsWith($"Workspace: {Workspace}\n", StringComparison.Ordinal))
+                throw new InvalidOperationException("Local conversation is outside the synthetic workspace.");
+            string request = initial.Text[$"Workspace: {Workspace}\n".Length..];
+            if (request.Length == 0)
+                throw new InvalidOperationException("Local synthetic request was empty.");
+
+            List<(string CallId, string Name, string Note, string Result)> calls = [];
+            for (int index = 1; index < history.Length; index += 2)
+            {
+                if (index + 1 >= history.Length ||
+                    history[index].Role != ChatRole.Assistant ||
+                    history[index].Contents is not [FunctionCallContent call] ||
+                    call.Exception is not null || call.InformationalOnly ||
+                    string.IsNullOrWhiteSpace(call.CallId) || call.Name != Tool ||
+                    call.Arguments is not { Count: 1 } args ||
+                    !args.TryGetValue("note", out object? noteValue) || noteValue is not string note || note != Note ||
+                    history[index + 1].Role != ChatRole.Tool ||
+                    history[index + 1].Contents is not [FunctionResultContent result] ||
+                    result.CallId != call.CallId || !Equals(result.Result, Contents))
+                    throw new InvalidOperationException("Local conversation contained an unverified tool result.");
+                calls.Add((call.CallId, call.Name, note, Contents));
+            }
+
+            return (request, calls);
+        }
+
+        private static string CreatePrompt(
+            (string Request, List<(string CallId, string Name, string Note, string Result)> Calls) transcript)
+        {
+            var data = new
+            {
+                protocol = Protocol,
+                workspace = Workspace,
+                instructions = Instructions,
+                offered_tool = new
+                {
+                    name = Tool,
+                    description = "Read the single synthetic note.",
+                    arguments = new
+                    {
+                        type = "object",
+                        properties = new { note = new { type = "string", @enum = new[] { Note } } },
+                        required = new[] { "note" },
+                        additionalProperties = false
+                    }
+                },
+                request = transcript.Request,
+                verified_tool_receipts = transcript.Calls.Select(call => new
+                {
+                    call_id = call.CallId,
+                    name = call.Name,
+                    arguments = new { note = call.Note },
+                    result = call.Result
+                }).ToArray()
+            };
+            return "Follow the fixed protocol and return exactly one complete response. " +
+                "For a tool proposal return only one JSON object with exactly the keys " +
+                "type,call_id,name,arguments; arguments must be an object containing only note as a string. " +
+                "Do not claim a tool result unless verified_tool_receipts contains it. " +
+                JsonSerializer.Serialize(data);
+        }
+    }
+}

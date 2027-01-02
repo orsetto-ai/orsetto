@@ -293,7 +293,8 @@ class WorkflowDispatchTests(unittest.TestCase):
         cls.workflow = (root / ".github" / "workflows" / "offline-inference-proof.yml").read_text(
             encoding="utf-8")
         jobs = cls.workflow.split("\njobs:\n", 1)[1]
-        cls.synthetic, cls.trained = jobs.split("\n  trained:\n", 1)
+        cls.synthetic, remaining = jobs.split("\n  trained:\n", 1)
+        cls.trained, cls.agent = remaining.split("\n  agent:\n", 1)
 
     def test_synthetic_is_default_and_trained_requires_separate_authorization(self):
         general = self.workflow.split("      authorized:\n", 1)[1].split("      proof:\n", 1)[0]
@@ -303,11 +304,15 @@ class WorkflowDispatchTests(unittest.TestCase):
         self.assertIn("default: synthetic", proof)
         self.assertIn("- synthetic", proof)
         self.assertIn("- trained", proof)
+        self.assertIn("- agent", proof)
         self.assertIn("default: false", authorization)
         self.assertIn("inputs.authorized == true && inputs.proof == 'synthetic'", self.synthetic)
         self.assertIn(
             "inputs.authorized == true && inputs.proof == 'trained' && inputs.trained_authorized == true",
             self.trained)
+        self.assertIn(
+            "inputs.authorized == true && inputs.proof == 'agent' && inputs.trained_authorized == true",
+            self.agent)
 
     def test_only_manual_dispatch_is_declared(self):
         triggers = self.workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
@@ -322,6 +327,10 @@ class WorkflowDispatchTests(unittest.TestCase):
         self.assertEqual(trained_if,
                          "${{ github.event_name == 'workflow_dispatch' && inputs.authorized == true "
                          "&& inputs.proof == 'trained' && inputs.trained_authorized == true }}")
+        agent_if = re.search(r"(?m)^    if: (.+)$", self.agent).group(1)
+        self.assertEqual(agent_if,
+                         "${{ github.event_name == 'workflow_dispatch' && inputs.authorized == true "
+                         "&& inputs.proof == 'agent' && inputs.trained_authorized == true }}")
 
     def test_trained_job_runs_tests_before_proof_with_pinned_checkout(self):
         self.assertIn("timeout-minutes: 180", self.trained)
