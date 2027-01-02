@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.7.0] - 2027-01-02
+
+This planning pre-release extends a disposable prototype. It is not a production application and provides no installer or production support guarantee.
+
+### Added
+
+- **Interrupted report review** - On Windows NTFS, select the folder again and explicitly accept a matching existing report without rewriting it. This verifies only the current match, not its origin or continuity; the interrupted write remains uncertain until acknowledged.
+
+## [0.6.0] - 2027-01-02
+
+This planning pre-release completes a disposable streaming prototype, not a production application.
+
+### Added
+
+- **Cached in-process streaming proof** - Exercise a pinned local CPU model on confined Linux x64, with ordered partial responses, one completed result, named-model rejection and no overlapping turns.
+- **Synthetic streaming window** - Try completion, cancellation, timeout and missing-model states on Windows, with sending disabled until backend cleanup finishes. Its output is scripted, not native inference.
+
+### Changed
+
+- **Prototype evidence** - Record scheduled-deadline recovery and a fresh SDK manager resolving its persisted local registration without re-registering. Active-compute interruption, SDK-downloaded user caches, native desktop integration and other native platforms remain unverified.
+
+## [0.5.1] - 2027-01-02
+
+This planning pre-release adds evidence, not a production support guarantee.
+
+### Added
+
+- **Inference support matrix** - Record the selected local proof model, package and platform evidence, and known hardware, storage and licensing gaps.
+
 ## [0.5.0] - 2027-01-02
 
 This planning pre-release extends the disposable prototype, not a production application.
