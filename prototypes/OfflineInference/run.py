@@ -46,17 +46,27 @@ HOST_STAGES = {20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36, 40, 41}
 
 
 class ProofFailure(ValueError):
-    def __init__(self, stage, error, sdk_error_category=None, managed_error_category=None):
+    def __init__(self, stage, error, sdk_error_category=None, managed_error_category=None, *,
+                 container_category=None, artifact_category=None, exit_category=None):
         require(stage in NATIVE_FAILURE_STAGES | HOST_STAGES | {1})
         require(error in {1, 2, 3, 4, 5, 6, 7})
         require(sdk_error_category is None or (stage == 5 and error == 4 and type(sdk_error_category) is int
                                                and sdk_error_category in SDK_ERROR_CATEGORIES))
         require(managed_error_category is None or (sdk_error_category == 0
                 and type(managed_error_category) is int and managed_error_category in MANAGED_ERROR_CATEGORIES))
+        diagnostics = (container_category, artifact_category, exit_category)
+        require(all(value is None for value in diagnostics) or (
+            stage == 34 and error == 5
+            and all(type(value) is int for value in diagnostics)
+            and container_category in {1, 2, 3} and artifact_category in {1, 2}
+            and exit_category in {0, 1, 2, 3}))
         super().__init__("Proof failed.")
         self.stage, self.error, self.cleanup_failed = int(stage), int(error), False
         self.sdk_error_category = sdk_error_category
         self.managed_error_category = managed_error_category
+        self.container_category = container_category
+        self.artifact_category = artifact_category
+        self.exit_category = exit_category
 
     def report(self):
         result = {"passed": 0, "stage": self.stage, "error": self.error,
@@ -65,6 +75,9 @@ class ProofFailure(ValueError):
             result["sdk_error_category"] = self.sdk_error_category
         if self.managed_error_category is not None:
             result["managed_error_category"] = self.managed_error_category
+        if self.container_category is not None:
+            result.update(container_category=self.container_category, artifact_category=self.artifact_category,
+                          exit_category=self.exit_category)
         return result
 
 
@@ -274,6 +287,32 @@ def read_result(archive, offline, trained=False):
     return result
 
 
+def classify_exit(status):
+    if type(status) is not bytes or not 1 <= len(status) <= 3 or not status.isdigit():
+        return 0
+    value = int(status)
+    if value > 255 or str(value).encode("ascii") != status:
+        return 0
+    if value == 0:
+        return 1
+    return 2 if value < 128 else 3
+
+
+def read_container_result(identifier, exit_code, offline, trained):
+    categories = {
+        "container_category": 1 if not offline else (3 if trained else 2),
+        "exit_category": classify_exit(exit_code),
+    }
+    try:
+        archive = command("docker", "cp", f"{identifier}:/state/result.json", "-", timeout=30)
+    except Exception:
+        raise ProofFailure(34, 5, artifact_category=1, **categories) from None
+    try:
+        return read_result(archive, offline, trained)
+    except Exception:
+        raise ProofFailure(34, 5, artifact_category=2, **categories) from None
+
+
 def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=None):
     require_hosted_runner()
     require((model_directory is not None) == (trained and offline))
@@ -304,9 +343,7 @@ def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=
             command("docker", "start", identifier, timeout=30)
         with phase(33):
             exit_code = command("docker", "wait", identifier, timeout=720 if trained else 120).strip()
-        with phase(34, error=5):
-            archive = command("docker", "cp", f"{identifier}:/state/result.json", "-", timeout=30)
-            result = read_result(archive, offline, trained)
+        result = read_container_result(identifier, exit_code, offline, trained)
         if result["passed"] == 0:
             raise ProofFailure(result["stage"], result["error"], result.get("sdk_error_category"),
                                result.get("managed_error_category"))

@@ -16,8 +16,8 @@ unverified.
 
 ## Separate trained-model candidate
 
-The separate `trained_run.py --run` path is an opt-in proposal; **it has not
-been run**. It does not replace the synthetic proof.
+The separate `trained_run.py --run` path is an opt-in proposal. It does not
+replace the synthetic proof.
 Its public candidate is
 [`techierathore/Qwen2.5-0.5B-Instruct-onnx-genai` at
 `c056eda7447d7df98eba0950ffabd1f95d7aab55`](https://huggingface.co/techierathore/Qwen2.5-0.5B-Instruct-onnx-genai/tree/c056eda7447d7df98eba0950ffabd1f95d7aab55).
@@ -25,6 +25,13 @@ The publisher describes an Apache-2.0, INT4 CPU conversion of a trained
 Qwen2.5-0.5B-Instruct model. The source, conversion, license claim, model
 compatibility with Foundry Local 2.5.0 and actual native behavior have not been
 independently validated by this proof.
+
+The [authorized run](https://github.com/orsetto-ai/orsetto/actions/runs/53304166055),
+from commit `12954c63e301f4f5c25dfba36f44f22f39430eba`, returned
+`{"cleanup_failed":0,"error":5,"passed":0,"stage":34}`. That result does not identify which container
+ran, whether copying or validation failed, or its exit category. It does not
+establish whether the SDK initialized or inference occurred. The diagnostic
+categories below apply to future runs; they cannot classify this earlier result.
 
 The connected preparation process will fetch exactly these public files with
 no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:
@@ -48,9 +55,8 @@ inside confinement before SDK initialization.
 | `chat_template.jinja` | 2,507 | `cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f` |
 | `LICENSE` | 11,343 | `832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e` |
 
-The supplied candidate research truncated the tokenizer-config SHA-256 by two
-hex digits. The complete value above was calculated from the 691-byte pinned
-file, whose Git blob identity matched the repository metadata
+The tokenizer-config SHA-256 above was calculated from the 691-byte pinned file,
+whose Git blob identity matched the repository metadata
 `c5d31a5be67e936a30586f49d3dcb556d0f186c1`.
 
 The confined candidate uses fixed synthetic prompts, never user data. Successful
@@ -73,18 +79,9 @@ interrupt cleanup. The environment guard requires a declared GitHub-hosted
 Linux runner; environment variables are not authenticated provenance. This
 change does not run or dispatch either mode.
 
-For the planned one-time run, a temporary `pull_request` labeled-event trigger
-also permits only the trained job for same-repository PR #93, head branch
-`issue-28-streaming-inference`, when the event label is
-`run-trained-offline-proof`. The job rechecks these values case-sensitively
-before checkout and checks out the event's head SHA. Remove the label and this
-temporary trigger and its guards after the run. No label is created here.
-
-The PR workflow executes code from that head; the label and conditions do not
-make untrusted PR code safe. Review the head SHA and workflow before applying
-the label. The job supplies no repository secrets, has only a read-only
-`contents` token, and does not persist checkout credentials. Its connected
-preparation still has network access; only the native container is confined.
+The job supplies no repository secrets, has only a read-only `contents` token,
+and does not persist checkout credentials. Its connected preparation still has
+network access; only the native container is confined.
 
 ## Authorized run results
 
@@ -271,9 +268,9 @@ the adapter's required stop finish for this fixture.
 ## Explicit execution boundary
 
 The synthetic mode is eligible only through `workflow_dispatch` and requires
-`authorized`. The manual trained mode also requires `trained_authorized`; its
-temporary PR-label alternative is scoped above. Invalid static references or
-input hashes will fail before image construction or native execution. GitHub normally requires the
+`authorized`. The manual trained mode also requires `trained_authorized`.
+Invalid static references or input hashes will fail before image construction or
+native execution. GitHub normally requires the
 workflow to exist on the default branch before dispatch; an unmerged draft is
 not assumed dispatchable. Each authorized run used a temporary, specifically approved pull-request label
 trigger; the trigger and labels were removed after each run. No release was
@@ -421,7 +418,7 @@ Example failure, containing only fixed codes:
 | 20 / 21 | Authorization/reference guards / private build-context preparation |
 | 22 / 23 | Pinned acquisition/derivation / image build |
 | 30 / 31 / 32 / 33 | Container create / inspection / start / wait |
-| 34 / 35 | Numeric artifact validation / exit-status consistency |
+| 34 / 35 | Numeric artifact copy or validation / exit-status consistency |
 | 36 / 40 / 41 | Container / private context / image removal |
 
 When `CreateAsync` itself throws a `FoundryLocalException`, a failed stage-5
@@ -438,6 +435,24 @@ the failing library or prove the origin of the exception; nested exceptions and
 exception contents are not inspected. Absence of either field does not identify a cause.
 Stage 5 also includes checks outside `CreateAsync`, and the earlier 5/4 result
 contained no SDK category and cannot be retrospectively classified.
+
+For a host stage-34/error-5 failure, the runner will additionally emit only
+three fixed numeric categories:
+
+| Field | Values |
+| --- | --- |
+| `container_category` | **1** positive control, **2** synthetic offline, **3** trained offline |
+| `artifact_category` | **1** Docker copy command failed, timed out or could not start; **2** copied data failed parsing or validation |
+| `exit_category` | **0** unavailable or unrecognized; **1** zero; **2** nonzero 1–127; **3** 128–255, conventionally signal-like |
+
+These are classifications, not raw exit codes or exception details. Category 3
+does not prove a signal or OOM kill: a process can explicitly return a value in
+that range, and OOM behavior can differ. The runner does not inspect OOM state.
+An exit category of 1 does not make an invalid or missing artifact successful.
+Copy failure does not prove a file was absent; a validation failure may also
+reflect a parser defect. Stage 34 follows a completed Docker wait but can occur
+for either container. Cleanup failures still set `cleanup_failed` without
+replacing these categories.
 
 Synthetic desktop tests exercise `RunNative` with a failing injected initializer,
 serialize its result through the proof's error handler, and pass that JSON to the

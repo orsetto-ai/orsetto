@@ -1,9 +1,10 @@
 import hashlib
 import io
+import json
 import re
 import tempfile
 import unittest
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,6 +38,16 @@ class TrainedProofTests(unittest.TestCase):
             self.assertEqual((failure.exception.stage, failure.exception.error), (20, 1))
             fetch.assert_not_called()
             command.assert_not_called()
+
+    def test_entrypoint_emits_only_fixed_stage_34_diagnostics(self):
+        failure = run.ProofFailure(34, 5, container_category=3, artifact_category=2, exit_category=0)
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.object(trained_run, "main", side_effect=failure), \
+                redirect_stdout(output), redirect_stderr(errors):
+            self.assertEqual(trained_run.entrypoint(), 1)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(json.loads(errors.getvalue()), failure.report())
+        self.assertTrue(all(type(value) is int for value in json.loads(errors.getvalue()).values()))
 
     def test_only_exact_https_redirect_destinations_are_allowed(self):
         cdn = "https://us.aws.cdn.hf.co/file?signature=synthetic"
@@ -237,65 +248,26 @@ class WorkflowDispatchTests(unittest.TestCase):
             "inputs.authorized == true && inputs.proof == 'trained' && inputs.trained_authorized == true",
             self.trained)
 
-    def test_only_manual_and_temporary_labeled_pr_triggers_are_declared(self):
+    def test_only_manual_dispatch_is_declared(self):
         triggers = self.workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", triggers), ["workflow_dispatch", "pull_request"])
-        pull_request = triggers.split("\n  pull_request:\n", 1)[1]
-        self.assertEqual(pull_request.strip(), "types: [labeled]")
+        self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):", triggers), ["workflow_dispatch"])
 
-    def test_jobs_reject_every_other_trigger_or_pr_scope(self):
+    def test_jobs_require_manual_dispatch_and_authorization(self):
         synthetic_if = re.search(r"(?m)^    if: (.+)$", self.synthetic).group(1)
         self.assertEqual(synthetic_if,
                          "${{ github.event_name == 'workflow_dispatch' && inputs.authorized == true "
                          "&& inputs.proof == 'synthetic' }}")
-        trained_if = self.trained.split("    if: >-\n", 1)[1].split("    runs-on:", 1)[0]
-        self.assertEqual(" ".join(trained_if.split()), " ".join("""
-            ${{ (github.event_name == 'workflow_dispatch' && inputs.authorized == true &&
-                 inputs.proof == 'trained' && inputs.trained_authorized == true) ||
-                (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
-                 github.repository == 'orsetto-ai/orsetto' && github.event.pull_request.number == 93 &&
-                 github.event.pull_request.base.repo.full_name == 'orsetto-ai/orsetto' &&
-                 github.event.pull_request.head.repo.full_name == 'orsetto-ai/orsetto' &&
-                 github.event.pull_request.head.ref == 'issue-28-streaming-inference' &&
-                 github.event.label.name == 'run-trained-offline-proof') }}
-            """.split()))
-
-    def test_pr_scope_is_rechecked_case_sensitively_before_checkout(self):
-        check = self.trained.split("      - name: Verify temporary PR scope", 1)[1].split(
-            "      - uses: actions/checkout@", 1)[0]
-        self.assertIn("if: ${{ github.event_name == 'pull_request' }}", check)
-        for binding in [
-            "REPOSITORY: ${{ github.repository }}",
-            "BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}",
-            "HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}",
-            "PR_NUMBER: ${{ github.event.pull_request.number }}",
-            "HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}",
-            "HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
-            "EVENT_ACTION: ${{ github.event.action }}",
-            "EVENT_LABEL: ${{ github.event.label.name }}",
-        ]:
-            with self.subTest(binding=binding):
-                self.assertIn(binding, check)
-        for condition in [
-            '''[[ "$REPOSITORY" == 'orsetto-ai/orsetto' ]]''',
-            '''[[ "$BASE_REPOSITORY" == 'orsetto-ai/orsetto' ]]''',
-            '''[[ "$HEAD_REPOSITORY" == 'orsetto-ai/orsetto' ]]''',
-            '''[[ "$PR_NUMBER" == '93' ]]''',
-            '''[[ "$HEAD_BRANCH" == 'issue-28-streaming-inference' ]]''',
-            '''[[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]''',
-            '''[[ "$EVENT_ACTION" == 'labeled' ]]''',
-            '''[[ "$EVENT_LABEL" == 'run-trained-offline-proof' ]]''',
-        ]:
-            with self.subTest(condition=condition):
-                self.assertIn(condition, check)
-        self.assertNotIn("${{", check.split("        run: |", 1)[1])
+        trained_if = re.search(r"(?m)^    if: (.+)$", self.trained).group(1)
+        self.assertEqual(trained_if,
+                         "${{ github.event_name == 'workflow_dispatch' && inputs.authorized == true "
+                         "&& inputs.proof == 'trained' && inputs.trained_authorized == true }}")
 
     def test_trained_job_runs_tests_before_proof_with_pinned_checkout(self):
         self.assertIn("timeout-minutes: 180", self.trained)
         self.assertIn("contents: read", self.trained)
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", self.trained)
         self.assertIn("persist-credentials: false", self.trained)
-        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", self.trained)
+        self.assertNotIn("github.event.pull_request", self.trained)
         self.assertNotIn("secrets.", self.workflow)
         tests = self.trained.index("python3 -B -m unittest test_run.py test_trained_run.py")
         proof = self.trained.index("python3 -B prototypes/OfflineInference/trained_run.py --run")

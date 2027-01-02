@@ -332,6 +332,96 @@ class ProofTests(unittest.TestCase):
                     run.run_container("private", offline)
                 self.assertEqual((failure.exception.stage, failure.exception.error), (stage, error))
 
+    def test_artifact_failure_reports_only_fixed_mode_failure_and_exit_categories(self):
+        identifier = "a" * 64
+        secret = "synthetic model output, credentials and private path"
+        modes = [(False, False, 1), (False, True, 1), (True, False, 2), (True, True, 3)]
+        statuses = [(b"0", 1), (b"7", 2), (b"137", 3), (secret.encode(), 0)]
+        for offline, trained, mode_category in modes:
+            for operation, artifact_category in [("copy", 1), ("invalid", 2)]:
+                for status, exit_category in statuses:
+                    with self.subTest(offline=offline, trained=trained, operation=operation, status=status):
+                        info = container(offline)
+                        if offline and trained:
+                            info["Config"]["Cmd"] = ["--trained"]
+                        artifact = (run.subprocess.CalledProcessError(
+                            1, [secret], output=secret, stderr=secret)
+                            if operation == "copy" else secret.encode())
+                        commands = [identifier.encode()]
+                        if offline and trained:
+                            commands.append(b"")
+                        commands.extend([json.dumps([info]).encode(), b"", status, artifact, b""])
+                        with patch.object(run, "require_hosted_runner"), \
+                                patch.object(run, "command", side_effect=commands) as command:
+                            with self.assertRaises(run.ProofFailure) as failure:
+                                run.run_container("private", offline, trained=trained,
+                                                  model_directory="model" if offline and trained else None)
+                        self.assertEqual(failure.exception.report(), {
+                            "passed": 0, "stage": 34, "error": 5, "cleanup_failed": 0,
+                            "container_category": mode_category, "artifact_category": artifact_category,
+                            "exit_category": exit_category,
+                        })
+                        self.assertNotIn(secret, str(failure.exception.report()))
+                        self.assertEqual(command.call_args_list[-1].args[:3], ("docker", "rm", "--force"))
+
+    def test_exit_categories_are_bounded_and_do_not_export_raw_values(self):
+        for status, expected in [(b"0", 1), (b"1", 2), (b"127", 2), (b"128", 3),
+                                 (b"137", 3), (b"255", 3), (b"256", 0), (b"01", 0),
+                                 (b"-9", 0), (b"", 0), (b"synthetic secret", 0),
+                                 ("137", 0), (None, 0), (True, 0)]:
+            with self.subTest(status=status):
+                self.assertEqual(run.classify_exit(status), expected)
+
+    def test_artifact_with_sensitive_field_is_rejected_without_exporting_it(self):
+        secret = "synthetic secret"
+        result = archive({"passed": 0, "stage": 5, "error": 4, "sdk_log": secret})
+        with patch.object(run, "command", return_value=result):
+            with self.assertRaises(run.ProofFailure) as failure:
+                run.read_container_result("a" * 64, b"0", True, True)
+        self.assertEqual(failure.exception.report(), {
+            "passed": 0, "stage": 34, "error": 5, "cleanup_failed": 0,
+            "container_category": 3, "artifact_category": 2, "exit_category": 1,
+        })
+        self.assertNotIn(secret, str(failure.exception.report()))
+
+    def test_entrypoint_emits_only_fixed_stage_34_diagnostics(self):
+        failure = run.ProofFailure(34, 5, container_category=3, artifact_category=1, exit_category=3)
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.object(run, "main", side_effect=failure), \
+                redirect_stdout(output), redirect_stderr(errors):
+            self.assertEqual(run.entrypoint(), 1)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(json.loads(errors.getvalue()), failure.report())
+        self.assertTrue(all(type(value) is int for value in json.loads(errors.getvalue()).values()))
+
+    def test_stage_34_diagnostics_survive_cleanup_failure(self):
+        identifier = "a" * 64
+        secret = "synthetic secret"
+        with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=[
+            identifier.encode(), json.dumps([container(False)]).encode(), b"", b"137",
+            run.subprocess.CalledProcessError(1, [secret], stderr=secret),
+            OSError(secret),
+        ]):
+            with self.assertRaises(run.ProofFailure) as failure:
+                run.run_container("private", False)
+        self.assertEqual(failure.exception.report(), {
+            "passed": 0, "stage": 34, "error": 5, "cleanup_failed": 1,
+            "container_category": 1, "artifact_category": 1, "exit_category": 3,
+        })
+        self.assertNotIn(secret, str(failure.exception.report()))
+
+    def test_stage_34_diagnostics_reject_partial_out_of_range_and_misplaced_categories(self):
+        for stage, error, container_category, artifact_category, exit_category in [
+            (34, 5, 1, 1, None), (34, 5, 0, 1, 1), (34, 5, 4, 1, 1),
+            (34, 5, True, 1, 1), (34, 5, 1, 3, 1), (34, 5, 1, 1, 4),
+            (34, 5, 1, 1, False), (35, 5, 1, 1, 1), (34, 4, 1, 1, 1),
+        ]:
+            with self.subTest(stage=stage, error=error, container_category=container_category,
+                              artifact_category=artifact_category, exit_category=exit_category):
+                with self.assertRaises(ValueError):
+                    run.ProofFailure(stage, error, container_category=container_category,
+                                     artifact_category=artifact_category, exit_category=exit_category)
+
     def test_cleanup_failure_preserves_primary_failure_without_payload(self):
         identifier = "a" * 64
         payload = "synthetic model text, SDK log, credential, private path"
