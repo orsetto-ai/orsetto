@@ -38,6 +38,14 @@ returned `{"artifact_category":1,"cleanup_failed":0,"container_category":3,"erro
 The trained container's result copy failed after a signal-like exit; this does
 not identify the cause or establish whether inference occurred.
 
+The [next diagnostic run](https://github.com/orsetto-ai/orsetto/actions/runs/53305418975)
+returned `{"artifact_category":1,"cleanup_failed":0,"container_category":3,"error":5,"exit_category":3,"exit_detail":2,"oom_category":1,"passed":0,"stage":34}`.
+Docker reported `OOMKilled=true` and exit 137 under the 2 GiB limit. It does not
+establish which operation exhausted memory or whether inference occurred.
+The next trained offline container will have a 4 GiB memory and memory-plus-swap
+limit; the positive control and synthetic offline container remain at 2 GiB.
+The host will inspect these limits before starting either container.
+
 The connected preparation process will fetch exactly these public files with
 no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:
 ordinary files to the exact pinned Hugging Face resolve-cache path, LFS files

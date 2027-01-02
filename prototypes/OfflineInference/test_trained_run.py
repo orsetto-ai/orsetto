@@ -152,6 +152,8 @@ class TrainedProofTests(unittest.TestCase):
     def test_trained_container_requires_its_explicit_mode(self):
         info = container()
         info["Config"]["Cmd"] = ["--trained"]
+        info["HostConfig"]["Memory"] = 4 * 1024**3
+        info["HostConfig"]["MemorySwap"] = 4 * 1024**3
         run.validate_container(info, True, trained=True)
         with self.assertRaises(ValueError):
             run.validate_container(info, True)
@@ -174,6 +176,8 @@ class TrainedProofTests(unittest.TestCase):
         identifier = "a" * 64
         info = container()
         info["Config"]["Cmd"] = ["--trained"]
+        info["HostConfig"]["Memory"] = 4 * 1024**3
+        info["HostConfig"]["MemorySwap"] = 4 * 1024**3
         result = {
             "passed": 1, "stage": 3, "error": 0, "first_token_ms": 1,
             "completion_ms": 100, "updates": 1, "terminal_results": 1,
@@ -187,6 +191,9 @@ class TrainedProofTests(unittest.TestCase):
         ]) as command:
             self.assertEqual(run.run_container("private", True, trained=True, image="synthetic",
                                                model_directory=Path("private-model")), result)
+        create = command.call_args_list[0].args
+        self.assertEqual(create[create.index("--memory") + 1], "4g")
+        self.assertEqual(create[create.index("--memory-swap") + 1], "4g")
         self.assertEqual(command.call_args_list[1].args[:2], ("docker", "cp"))
         self.assertEqual(command.call_args_list[2].args[:2], ("docker", "inspect"))
         self.assertEqual(command.call_args_list[3].args[:2], ("docker", "start"))

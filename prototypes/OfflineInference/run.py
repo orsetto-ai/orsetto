@@ -238,6 +238,8 @@ def command(*args, timeout=600):
 
 def validate_container(info, offline, trained=False):
     host, config = info["HostConfig"], info["Config"]
+    memory = (4 if offline and trained else 2) * 1024**3
+    require(host["Memory"] == memory and host["MemorySwap"] == memory)
     require(host["NetworkMode"] == "none" and host["LogConfig"]["Type"] == "none")
     require(host["Dns"] == ["127.0.0.1"] and config["Hostname"] == "orsetto-offline-proof")
     require(config["User"] == "1654:1654" and not config.get("Volumes"))
@@ -348,6 +350,7 @@ def read_container_result(identifier, exit_code, offline, trained):
 def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=None):
     require_hosted_runner()
     require((model_directory is not None) == (trained and offline))
+    memory = "4g" if trained and offline else "2g"
     identifier = None
     try:
         args = [
@@ -356,7 +359,7 @@ def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=
             "--log-driver", "none", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--ipc", "private",
             "--cgroupns", "private", "--user", "1654:1654",
-            "--pids-limit", "128", "--memory", "2g", "--memory-swap", "2g",
+            "--pids-limit", "128", "--memory", memory, "--memory-swap", memory,
             "--cpus", "2", "--ulimit", "core=0",
         ]
         if offline:

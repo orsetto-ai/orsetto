@@ -15,6 +15,7 @@ import run
 def container(offline=True):
     return {
         "HostConfig": {
+            "Memory": 2 * 1024**3, "MemorySwap": 2 * 1024**3,
             "NetworkMode": "none", "LogConfig": {"Type": "none"},
             "Dns": ["127.0.0.1"],
             "Privileged": False, "ReadonlyRootfs": False, "CapDrop": ["ALL"],
@@ -157,6 +158,8 @@ class ProofTests(unittest.TestCase):
     def test_container_rejects_host_access_or_egress(self):
         run.validate_container(container(), True)
         for section, key, value in [
+            ("HostConfig", "Memory", 0),
+            ("HostConfig", "MemorySwap", 0),
             ("HostConfig", "NetworkMode", "host"),
             ("HostConfig", "Binds", ["private:/private"]),
             ("HostConfig", "Privileged", True),
@@ -344,6 +347,8 @@ class ProofTests(unittest.TestCase):
                         info = container(offline)
                         if offline and trained:
                             info["Config"]["Cmd"] = ["--trained"]
+                            info["HostConfig"]["Memory"] = 4 * 1024**3
+                            info["HostConfig"]["MemorySwap"] = 4 * 1024**3
                         artifact = (run.subprocess.CalledProcessError(
                             1, [secret], output=secret, stderr=secret)
                             if operation == "copy" else secret.encode())
