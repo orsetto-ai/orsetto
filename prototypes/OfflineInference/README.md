@@ -92,6 +92,9 @@ interrupt cleanup. The environment guard requires a declared GitHub-hosted
 Linux runner; environment variables are not authenticated provenance. This
 change does not run or dispatch either mode.
 
+For the authorized diagnostic attempt, a temporary labeled-PR trigger targets
+only PR #93 and will be removed immediately afterward.
+
 The job supplies no repository secrets, has only a read-only `contents` token,
 and does not persist checkout credentials. Its connected preparation still has
 network access; only the native container is confined.

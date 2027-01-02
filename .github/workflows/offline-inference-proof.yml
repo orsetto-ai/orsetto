@@ -21,6 +21,10 @@ on:
         required: true
         type: boolean
         default: false
+  # Temporary: remove after the specifically authorized PR proof.
+  pull_request:
+    types: [labeled]
+
 permissions: {}
 
 jobs:
@@ -40,15 +44,45 @@ jobs:
       - name: Acquire pinned public inputs and run confined native proof
         run: python3 -B prototypes/OfflineInference/run.py --run
   trained:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.authorized == true && inputs.proof == 'trained' && inputs.trained_authorized == true }}
+    if: >-
+      ${{ (github.event_name == 'workflow_dispatch' && inputs.authorized == true && inputs.proof == 'trained' && inputs.trained_authorized == true) ||
+          (github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+           github.repository == 'orsetto-ai/orsetto' && github.event.pull_request.number == 93 &&
+           github.event.pull_request.base.repo.full_name == 'orsetto-ai/orsetto' &&
+           github.event.pull_request.head.repo.full_name == 'orsetto-ai/orsetto' &&
+           github.event.pull_request.head.ref == 'issue-28-streaming-inference' &&
+           github.event.label.name == 'run-trained-offline-proof') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
       contents: read
     steps:
+      - name: Verify temporary PR scope with case-sensitive comparisons
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        env:
+          REPOSITORY: ${{ github.repository }}
+          BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_ACTION: ${{ github.event.action }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+        run: |
+          set -euo pipefail
+          [[ "$REPOSITORY" == 'orsetto-ai/orsetto' ]]
+          [[ "$BASE_REPOSITORY" == 'orsetto-ai/orsetto' ]]
+          [[ "$HEAD_REPOSITORY" == 'orsetto-ai/orsetto' ]]
+          [[ "$PR_NUMBER" == '93' ]]
+          [[ "$HEAD_BRANCH" == 'issue-28-streaming-inference' ]]
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EVENT_ACTION" == 'labeled' ]]
+          [[ "$EVENT_LABEL" == 'run-trained-offline-proof' ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Test fail-closed synthetic and trained orchestration
         working-directory: prototypes/OfflineInference
         run: python3 -B -m unittest test_run.py test_trained_run.py
