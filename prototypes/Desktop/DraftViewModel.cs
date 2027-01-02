@@ -1,5 +1,4 @@
 using System.Resources;
-using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.AI;
@@ -12,17 +11,23 @@ public enum DraftState
     JournalDenied, JournalFailed, InvalidTransition, Recovering,
     Denied, Missing, Unreadable, EmptyNote, TooLarge, Moved, Unsupported,
     Deciding, Declined, SimulationEnded, ReviewWrite, Verified, Acknowledging, ClosedUnresolved,
-    PreparingExisting, ReviewingExisting, AcceptingExisting
+    PreparingExisting, ReviewingExisting, AcceptingExisting, Summarizing
 }
 
 internal enum ReportComparison { NotChecked, Match, Mismatch, Unavailable, Cancelled, Denied, Unsupported, AcceptanceUnconfirmed }
+internal enum ReauthorizationResult { None, DifferentDestination, TargetExists, Unavailable }
 
 public sealed class DraftViewModel : ObservableObject, IDisposable
 {
     private static readonly ResourceManager Resources = new("Desktop.Messages", typeof(DraftViewModel).Assembly);
+    private static readonly SemaphoreSlim SummarySlots = new(2, 2);
     private readonly Func<bool, IChatClient> createClient;
     private readonly DraftJournal journal;
     private readonly RecordingWriter recorder;
+    private readonly Func<ReportEvidence, CancellationToken, Task<SummaryResponse>> summarize;
+    private readonly TimeSpan summaryTimeout;
+    private readonly List<Task> summaryCleanup = [];
+    private ReportEvidence? evidence;
     private Proposal? preview;
     private int deciding;
     private volatile bool disposed;
@@ -33,14 +38,20 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? pending;
     private DraftState state;
     private ReportComparison comparison;
+    private ReauthorizationResult reauthorization;
     private bool simulateFailure;
+    private bool simulateSummaryTimeout;
     private string draft = "";
 
     internal DraftViewModel(Func<bool, IChatClient> createClient, Func<string, Task<string?>> pickFolder,
-        DraftJournal journal, RecordingWriter? recorder = null)
+        DraftJournal journal, RecordingWriter? recorder = null,
+        Func<ReportEvidence, CancellationToken, Task<SummaryResponse>>? summarize = null, TimeSpan? summaryTimeout = null)
     {
         this.journal = journal;
         this.recorder = recorder ?? new RecordingWriter();
+        this.summarize = summarize ?? ((context, _) => Task.FromResult(new SummaryResponse(context.Summary, SummaryCompletion.Complete)));
+        this.summaryTimeout = summaryTimeout ?? TimeSpan.FromSeconds(2);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(this.summaryTimeout, TimeSpan.Zero);
         ApproveCommand = new AsyncRelayCommand(() => DecideAsync(true), () => CanApprove);
         DenyCommand = new AsyncRelayCommand(() => DecideAsync(false), () => CanDeny);
         VerifyCommand = new AsyncRelayCommand(() => VerifyAsync(pickFolder), () => !disposed && ShowVerify);
@@ -52,6 +63,8 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         CancelAcknowledgmentCommand = new RelayCommand(CancelAcknowledgment, () => CanCancelAcknowledgment);
         this.createClient = createClient;
         SelectCommand = new AsyncRelayCommand(() => SelectAsync(pickFolder), () => CanConfigure);
+        ReauthorizeCommand = new AsyncRelayCommand(() => ReauthorizeAsync(pickFolder), () => CanReauthorize);
+        SummarizeCommand = new AsyncRelayCommand(SummarizeAsync, () => CanSummarize);
         ActionCommand = new AsyncRelayCommand(ToggleAsync, () => destination is not null &&
             State is DraftState.Ready or DraftState.Waiting or DraftState.Stopped or DraftState.Failed,
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
@@ -59,6 +72,55 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand ActionCommand { get; }
     public AsyncRelayCommand SelectCommand { get; }
+    /// <summary>Refresh the synthetic summary without changing the draft or approval.</summary>
+    public AsyncRelayCommand SummarizeCommand { get; }
+    /// <summary>Whether a summary attempt is available for the pending run.</summary>
+    public bool CanSummarize => !disposed && State == DraftState.Pending && evidence is not null;
+    public string SummarizeLabel => this["Summarize"];
+    public string SummaryTimeoutLabel => this["SummaryTimeout"];
+    public bool SimulateSummaryTimeout
+    {
+        get => simulateSummaryTimeout;
+        set { if (CanConfigure) SetProperty(ref simulateSummaryTimeout, value); }
+    }
+    public bool ShowRunProgress => run is not null;
+    /// <summary>The destination verified during this live write, not a continuity claim after restart.</summary>
+    public string? VerifiedReportReference => State == DraftState.Verified && run?.Last == RunEvent.Verified
+        ? run.Destination : null;
+    /// <summary>Whether this live run has a verified report reference.</summary>
+    public bool ShowVerifiedReportReference => VerifiedReportReference is not null;
+    public string VerifiedReportLabel => this["VerifiedReportLabel"];
+    public string RunSummary => evidence?.Summary ?? "";
+    public string LastSuccessfulStep => this[run?.Last switch
+    {
+        RunEvent.Verified => "ProgressVerified",
+        RunEvent.WriteIntent or RunEvent.ReconciledExisting => "ProgressIntent",
+        RunEvent.Declined => "ProgressDenied",
+        RunEvent.Pending when evidence?.SummaryUpdated == true => "ProgressSummary",
+        RunEvent.Pending => "ProgressDraft",
+        _ when evidence is not null => "ProgressRead",
+        null => "ProgressNone",
+        _ => "ProgressStarted"
+    }];
+    public string RecoveryAction => this[run?.Last switch
+    {
+        RunEvent.WriteIntent or RunEvent.ReconciledExisting => "RecoveryVerify",
+        RunEvent.Pending when evidence?.SummaryState is ReportSummaryState.TimedOut or ReportSummaryState.Failed or ReportSummaryState.Busy
+            or ReportSummaryState.Started => "ReportRecoverySummary",
+        RunEvent.Pending => "RecoveryReview",
+        RunEvent.Verified when State != DraftState.Verified => "RecoveryCompare",
+        RunEvent.Verified or RunEvent.Declined or RunEvent.ClosedUnresolved => "RecoveryDone",
+        _ => "RecoverySelect"
+    }];
+    /// <summary>Select the current folder for a recovered proposal without approving it.</summary>
+    public AsyncRelayCommand ReauthorizeCommand { get; }
+    /// <summary>Whether the pending proposal requires a fresh folder selection.</summary>
+    public bool CanReauthorize => !disposed && State == DraftState.Pending &&
+        run?.Last == RunEvent.Pending && grant is null;
+    /// <summary>Label for selecting the current folder.</summary>
+    public string ReauthorizeLabel => this["Reauthorize"];
+    /// <summary>Explains the absence of historical folder identity evidence.</summary>
+    public string ReauthorizeWarning => this["ReauthorizeWarning"];
     /// <summary>Approve a single create of the exact proposal.</summary>
     public AsyncRelayCommand ApproveCommand { get; }
     /// <summary>Obtain a fresh selection for read-only reconciliation.</summary>
@@ -103,8 +165,14 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     public string Status => this[State switch
     {
         DraftState.Acknowledging when pending?.IsCancellationRequested == true => "AcknowledgmentCancelRequested",
+        DraftState.Summarizing => "SummaryRunning",
         DraftState.Stopped when destination is null => "RecoveredStopped",
         DraftState.Failed when destination is null => "RecoveredFailed",
+        DraftState.Pending when preview is null && reauthorization == ReauthorizationResult.DifferentDestination => "ReauthorizeMismatch",
+        DraftState.Pending when preview is null && reauthorization == ReauthorizationResult.TargetExists => "ReauthorizeTargetExists",
+        DraftState.Pending when preview is null && reauthorization == ReauthorizationResult.Unavailable => "ReauthorizeUnavailable",
+        DraftState.Pending when evidence?.SummaryState == ReportSummaryState.Busy => "SummaryBusy",
+        DraftState.Pending when evidence?.SummaryState == ReportSummaryState.TimedOut => "SummaryTimedOut",
         DraftState.Pending when preview is null => "RecoveredPending",
         DraftState.Pending when preview?.Target == TargetState.Exists => "TargetExists",
         DraftState.Pending when preview?.Target == TargetState.Unverified => "Unverified",
@@ -130,7 +198,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         Proposal.FixtureAgent, Path.GetDirectoryName(run.Destination));
     public bool CanConfigure => !disposed && !Unresolved &&
         State is not (DraftState.Waiting or DraftState.Checking
-        or DraftState.Recovering or DraftState.Deciding or DraftState.Acknowledging);
+        or DraftState.Recovering or DraftState.Deciding or DraftState.Acknowledging or DraftState.Summarizing);
     public string ActionLabel => this[State switch
     {
         DraftState.Waiting => "Stop",
@@ -149,6 +217,8 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(CanConfigure));
             OnPropertyChanged(nameof(ActionLabel));
             OnPropertyChanged(nameof(ShowDecision));
+            OnPropertyChanged(nameof(CanReauthorize));
+            NotifyProgress();
             OnPropertyChanged(nameof(ShowVerify));
             OnPropertyChanged(nameof(CanPrepareExisting));
             OnPropertyChanged(nameof(ShowExistingDecision));
@@ -165,7 +235,21 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             DenyCommand.NotifyCanExecuteChanged();
             ActionCommand.NotifyCanExecuteChanged();
             SelectCommand.NotifyCanExecuteChanged();
+            ReauthorizeCommand.NotifyCanExecuteChanged();
+            SummarizeCommand.NotifyCanExecuteChanged();
         }
+    }
+
+    private void NotifyProgress()
+    {
+        OnPropertyChanged(nameof(ShowRunProgress));
+        OnPropertyChanged(nameof(VerifiedReportReference));
+        OnPropertyChanged(nameof(ShowVerifiedReportReference));
+        OnPropertyChanged(nameof(RunSummary));
+        OnPropertyChanged(nameof(LastSuccessfulStep));
+        OnPropertyChanged(nameof(RecoveryAction));
+        OnPropertyChanged(nameof(CanSummarize));
+        SummarizeCommand.NotifyCanExecuteChanged();
     }
 
     internal async Task RecoverAsync()
@@ -177,6 +261,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         try
         {
             run = await journal.RecoverAsync(source.Token);
+            evidence = run is null ? null : await journal.ReadEvidenceAsync(run.Id, source.Token);
             Draft = run?.Draft ?? "";
             State = run?.Last switch
             {
@@ -393,7 +478,6 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
                 var candidate = await Task.Run(() => ReportGrant.ForFolder(folder, source.Token), source.Token);
                 try
                 {
-                    await Task.Run(() => Fixture.Request(candidate, source.Token), source.Token);
                     source.Token.ThrowIfCancellationRequested();
                     ClearGrant();
                     grant = candidate;
@@ -434,9 +518,169 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         if (IsReadError(result) || result == DraftState.Ready)
         {
             run = null;
+            evidence = null;
             Draft = "";
         }
         State = result;
+    }
+
+    private async Task ReauthorizeAsync(Func<string, Task<string?>> pickFolder)
+    {
+        if (!CanReauthorize || run is not { Draft: not null } current || current.Draft != Draft) return;
+        using var source = new CancellationTokenSource();
+        if (Interlocked.CompareExchange(ref pending, source, null) is not null) return;
+        reauthorization = ReauthorizationResult.None;
+        preview = null;
+        State = DraftState.Checking;
+        ReportGrant? candidate = null;
+        try
+        {
+            var folder = await pickFolder(ReauthorizeLabel);
+            source.Token.ThrowIfCancellationRequested();
+            if (folder is null) return;
+            candidate = await Task.Run(() => ReportGrant.ForFolder(folder, source.Token), source.Token);
+            if (candidate.Destination != current.Destination)
+            {
+                reauthorization = ReauthorizationResult.DifferentDestination;
+                return;
+            }
+
+            await Task.Run(() => candidate.CheckCreate(source.Token), source.Token);
+            source.Token.ThrowIfCancellationRequested();
+            if (disposed || current != run || current.Draft != Draft) throw new InvalidTransitionException();
+            preview = Proposal.For(current, candidate, TargetState.Absent);
+            grant = candidate;
+            candidate = null;
+        }
+        catch (TargetExistsException) { reauthorization = ReauthorizationResult.TargetExists; }
+        catch (OperationCanceledException) { reauthorization = ReauthorizationResult.None; }
+        catch (Exception ex) when (ex is NoteException or IOException or UnauthorizedAccessException
+            or NotSupportedException or InvalidTransitionException)
+        {
+            reauthorization = ReauthorizationResult.Unavailable;
+        }
+        finally
+        {
+            candidate?.Dispose();
+            pending = null;
+            if (!disposed) State = DraftState.Pending;
+        }
+    }
+
+    private static async Task<SummaryResponse> TimeoutFixtureAsync(CancellationToken token)
+    {
+        await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
+        throw new InvalidOperationException("The timeout fixture unexpectedly completed.");
+    }
+
+    internal Task WhenSummaryIdleAsync()
+    {
+        lock (summaryCleanup) return Task.WhenAll(summaryCleanup.ToArray());
+    }
+
+    private void TrackSummaryCleanup(Task<SummaryResponse> work, Task cancellation, CancellationTokenSource source)
+    {
+        var cleanup = CleanupSummaryAsync(work, cancellation, source);
+        _ = cleanup.ContinueWith(static task => { _ = task.Exception; }, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        lock (summaryCleanup)
+        {
+            summaryCleanup.RemoveAll(task => task.IsCompletedSuccessfully);
+            summaryCleanup.Add(cleanup);
+        }
+    }
+
+    private static async Task CleanupSummaryAsync(Task<SummaryResponse> work, Task cancellation, CancellationTokenSource source)
+    {
+        try
+        {
+            await Task.WhenAll(work, cancellation).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested && !work.IsFaulted && !cancellation.IsFaulted)
+        {
+            return;
+        }
+        finally
+        {
+            source.Dispose();
+            SummarySlots.Release();
+        }
+    }
+
+    private async Task SummarizeAsync()
+    {
+        if (!CanSummarize || run is not { } current) return;
+        using var source = new CancellationTokenSource();
+        if (Interlocked.CompareExchange(ref pending, source, null) is not null) return;
+        State = DraftState.Summarizing;
+        try
+        {
+            var started = await journal.StartSummaryAsync(current, source.Token);
+            evidence = started;
+            var outcome = ReportSummaryState.Busy;
+            string? text = null;
+            if (await SummarySlots.WaitAsync(0, source.Token))
+            {
+                var generatorCancellation = new CancellationTokenSource();
+                var simulate = SimulateSummaryTimeout;
+                var work = Task.Run(() => simulate
+                    ? TimeoutFixtureAsync(generatorCancellation.Token)
+                    : summarize(started, generatorCancellation.Token));
+                Task cancellation = Task.CompletedTask;
+                outcome = ReportSummaryState.Failed;
+                try
+                {
+                    var response = await work.WaitAsync(summaryTimeout, source.Token);
+                    if (response.Completion == SummaryCompletion.Complete && !string.IsNullOrWhiteSpace(response.Text))
+                    {
+                        outcome = ReportSummaryState.Updated;
+                        text = response.Text;
+                    }
+                }
+                catch (TimeoutException)
+                {
+                    outcome = ReportSummaryState.TimedOut;
+                    cancellation = generatorCancellation.CancelAsync();
+                }
+                catch (OperationCanceledException) when (source.IsCancellationRequested)
+                {
+                    cancellation = generatorCancellation.CancelAsync();
+                }
+                catch (OperationCanceledException) { outcome = ReportSummaryState.Failed; }
+                catch (Exception ex) when (ex is DraftUnavailableException or IOException or InvalidOperationException or NotSupportedException)
+                {
+                    outcome = ReportSummaryState.Failed;
+                }
+                finally
+                {
+                    TrackSummaryCleanup(work, cancellation, generatorCancellation);
+                }
+            }
+            try
+            {
+                evidence = await journal.FinishSummaryAsync(current, started, outcome, text,
+                    outcome == ReportSummaryState.Updated ? source.Token : CancellationToken.None);
+            }
+            catch (OperationCanceledException) when (source.IsCancellationRequested)
+            {
+                evidence = await journal.FinishSummaryAsync(current, started, ReportSummaryState.Failed, null, CancellationToken.None);
+            }
+        }
+        catch (Exception ex) when (ex is JournalException or InvalidTransitionException or UnauthorizedAccessException)
+        {
+            if (!disposed) State = JournalError(ex);
+            return;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!disposed) State = DraftState.Pending;
+            return;
+        }
+        finally
+        {
+            pending = null;
+        }
+        if (!disposed) State = DraftState.Pending;
     }
 
     public bool SimulateFailure
@@ -577,6 +821,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         pending = source;
         var fail = SimulateFailure;
         run = null;
+        evidence = null;
         Draft = "";
         State = DraftState.Waiting;
         DraftState result;
@@ -585,7 +830,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             run = await journal.BeginAsync(destination, source.Token);
             try
             {
-                var text = await Task.Run(() => GenerateAsync(selection, fail, source.Token), source.Token);
+                var text = await Task.Run(() => GenerateAsync(run.Id, selection, fail, source.Token), source.Token);
                 var target = await Task.Run(() => Probe(selection, source.Token), source.Token);
                 run = await journal.FinishAsync(run.Id, RunEvent.Pending, text, source.Token);
                 preview = Proposal.For(run, selection, target);
@@ -602,7 +847,6 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             {
                 ClearGrant();
                 await journal.FinishAsync(run.Id, RunEvent.Failed, null, CancellationToken.None);
-                run = null;
                 result = ReadError(ex);
             }
             catch (OperationCanceledException) when (source.IsCancellationRequested)
@@ -616,6 +860,8 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
                 run = await journal.FinishAsync(run.Id, RunEvent.Failed, null, CancellationToken.None);
                 result = DraftState.Failed;
             }
+            if (run is not null)
+                evidence = await journal.ReadEvidenceAsync(run.Id, CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
@@ -632,22 +878,14 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         State = result;
     }
 
-    private async Task<string> GenerateAsync(ReportGrant selection, bool fail, CancellationToken token)
+    private async Task<string> GenerateAsync(Guid runId, ReportGrant selection, bool fail, CancellationToken token)
     {
         try
         {
-            var request = Fixture.Request(selection, token);
-            token.ThrowIfCancellationRequested();
             using var client = createClient(fail);
             token.ThrowIfCancellationRequested();
-            var text = new StringBuilder();
-            await foreach (var update in client.GetStreamingResponseAsync(request, cancellationToken: token))
-            {
-                token.ThrowIfCancellationRequested();
-                text.Append(update.Text);
-            }
-            var draftText = text.ToString();
-            return string.IsNullOrWhiteSpace(draftText) ? throw new DraftUnavailableException() : draftText;
+            return await ReportAgent.RunAsync(client, selection,
+                (callId, notes, cancellation) => journal.RecordReadAsync(runId, callId, notes, cancellation), token);
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or NotSupportedException)
         {

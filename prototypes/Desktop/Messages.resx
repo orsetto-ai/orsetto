@@ -4,10 +4,10 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
-  <data name="Title" xml:space="preserve"><value>Weekly report · Offline prototype</value></data>
-  <data name="Instructions" xml:space="preserve"><value>Choose a disposable local NTFS folder on Windows with synthetic meeting-one.md and meeting-two.md (UTF-8, up to 512 bytes each). Approving a new draft creates weekly-report.md and reads it back. Reviewing an existing report never writes to it. History, paths, drafts and write evidence stay in local app data. Only the latest run reopens.</value></data>
-  <data name="Select" xml:space="preserve"><value>Choose fixture folder</value></data>
-  <data name="Simulate" xml:space="preserve"><value>Simulate an unavailable local client</value></data>
+  <data name="Title" xml:space="preserve"><value>Weekly report · Scripted prototype</value></data>
+  <data name="Instructions" xml:space="preserve"><value>This demo uses a scripted provider, not a native desktop model. Native inference and the absence of network traffic have not been verified. There is no cloud fallback.&#10;&#10;Use only a disposable folder on local NTFS (Windows 10 or later) with the synthetic notes meeting-one.md and meeting-two.md (UTF-8, up to 512 bytes each).&#10;&#10;Only explicit approval creates weekly-report.md and reads it back. Choosing a folder, cancelling or reopening the window never approves a write. The local journal stores history, paths, drafts and write evidence. Only the latest run reopens.</value></data>
+  <data name="Select" xml:space="preserve"><value>Choose fixture folder for a new draft</value></data>
+  <data name="Simulate" xml:space="preserve"><value>Simulate provider failure during drafting</value></data>
   <data name="Preview" xml:space="preserve"><value>Draft preview · weekly-report.md (read-only)</value></data>
   <data name="Empty" xml:space="preserve"><value>Choose a fixture to enable drafting.</value></data>
   <data name="Checking" xml:space="preserve"><value>Waiting for a valid fixture…</value></data>
@@ -19,21 +19,46 @@
   <data name="TooLarge" xml:space="preserve"><value>A meeting note exceeds the 512-byte limit. Choose the original fixture folder.</value></data>
   <data name="Moved" xml:space="preserve"><value>The selected folder is missing, moved or replaced. Choose it again.</value></data>
   <data name="Unsupported" xml:space="preserve"><value>This reader requires Windows 10 or later and a local NTFS drive. No alternative reader is available.</value></data>
-  <data name="Ready" xml:space="preserve"><value>Both synthetic notes matched. Ready to draft offline.</value></data>
-  <data name="Waiting" xml:space="preserve"><value>Waiting for the simulated local client… You can stop drafting.</value></data>
-  <data name="Stopped" xml:space="preserve"><value>Stopped. The partial draft was discarded. You can restart.</value></data>
-  <data name="Failed" xml:space="preserve"><value>Draft failed. Check local client availability or turn off failure simulation and restart. No online service was used.</value></data>
-  <data name="RunDetails" xml:space="preserve"><value>Agent: {2} (simulated)&#10;Project: {3}&#10;Proposed action: Create a new report&#10;Destination: {1}&#10;Run: {0}</value></data>
-  <data name="Pending" xml:space="preserve"><value>Pending review. Approve only to create this exact draft as a new UTF-8 report at the displayed destination.</value></data>
-  <data name="RecoveredPending" xml:space="preserve"><value>Pending review. No folder access was restored. Deny this proposal or select the folder and start a new draft to verify it again.</value></data>
+  <data name="Ready" xml:space="preserve"><value>Both synthetic notes matched. Start drafting to review the report before any write.</value></data>
+  <data name="Waiting" xml:space="preserve"><value>Preparing the draft with the scripted provider… You can stop drafting.</value></data>
+  <data name="Stopped" xml:space="preserve"><value>Drafting stopped. No partial draft was kept or written. Restart drafting when ready.</value></data>
+  <data name="Failed" xml:space="preserve"><value>Drafting failed after the fixture was selected. No report was written. Turn off failure simulation if enabled, then restart drafting.</value></data>
+  <data name="RunDetails" xml:space="preserve"><value>Run ID: {0}&#10;Destination: {1}&#10;Agent: {2} (scripted)&#10;Project: {3}</value></data>
+  <data name="SummaryHeading" xml:space="preserve"><value>Synthetic summary · For reference only, not a draft or receipt</value></data>
+  <data name="Summarize" xml:space="preserve"><value>Refresh synthetic summary</value></data>
+  <data name="SummaryTimeout" xml:space="preserve"><value>Simulate a summary timeout</value></data>
+  <data name="SummaryRunning" xml:space="preserve"><value>Refreshing the synthetic summary…</value></data>
+  <data name="SummaryBusy" xml:space="preserve"><value>Summary capacity is busy. The previous summary and draft remain unchanged; try again later.</value></data>
+  <data name="SummaryTimedOut" xml:space="preserve"><value>Summary timed out. The draft and any previous summary are unchanged. No report was written.</value></data>
+  <data name="ProgressNone" xml:space="preserve"><value>No steps completed yet.</value></data>
+  <data name="ProgressStarted" xml:space="preserve"><value>Last successful step: Run started.</value></data>
+  <data name="ProgressRead" xml:space="preserve"><value>Last successful step: Both synthetic notes were read from the selected folder.</value></data>
+  <data name="ProgressDraft" xml:space="preserve"><value>Last successful step: Draft saved for review.</value></data>
+  <data name="ProgressDenied" xml:space="preserve"><value>Last successful step: Denial recorded.</value></data>
+  <data name="ProgressIntent" xml:space="preserve"><value>Last successful step: Intent to write recorded. The write outcome is uncertain.</value></data>
+  <data name="ProgressVerified" xml:space="preserve"><value>Last successful step: Report verified at creation.</value></data>
+  <data name="ProgressSummary" xml:space="preserve"><value>Last successful step: Synthetic summary completed.</value></data>
+  <data name="RecoverySelect" xml:space="preserve"><value>Next: Select the fixture folder and start a new run.</value></data>
+  <data name="RecoveryReview" xml:space="preserve"><value>Next: Review the draft and destination. Deny the proposal or, if the folder has been checked, approve the write.</value></data>
+  <data name="RecoveryVerify" xml:space="preserve"><value>Next: Review the uncertain write. Do not retry it.</value></data>
+  <data name="RecoveryCompare" xml:space="preserve"><value>Next: Select the original folder for a read-only comparison. The earlier receipt does not verify the current report. No write will be retried.</value></data>
+  <data name="RecoveryDone" xml:space="preserve"><value>No action required.</value></data>
+  <data name="ReportRecoverySummary" xml:space="preserve"><value>Next: Retry the summary or review the unchanged draft.</value></data>
+  <data name="Pending" xml:space="preserve"><value>Pending review. The draft is saved in the journal. Check the destination and text below. Approval applies only to the currently selected folder. After a restart, the same path does not prove it is the original folder. Deny the proposal or approve this exact draft once as a new UTF-8 file.</value></data>
+  <data name="RecoveredPending" xml:space="preserve"><value>Pending review. The saved draft and run ID were restored without folder access or approval. Review the full destination and draft below. You can deny this proposal without selecting a folder.</value></data>
+  <data name="Reauthorize" xml:space="preserve"><value>Select the current report folder for review</value></data>
+  <data name="ReauthorizeWarning" xml:space="preserve"><value>After restart, the app cannot verify that the folder at the displayed path is the original folder. Select the current folder at that path only if you trust it. Selection grants access for review only. Creating the report requires separate approval.</value></data>
+  <data name="ReauthorizeMismatch" xml:space="preserve"><value>Choose the current folder at the recorded destination; no approval was granted.</value></data>
+  <data name="ReauthorizeTargetExists" xml:space="preserve"><value>The report already exists. This proposal cannot replace it.</value></data>
+  <data name="ReauthorizeUnavailable" xml:space="preserve"><value>The current folder could not be checked. No approval was granted. Check folder access and try again or deny the proposal.</value></data>
   <data name="TargetExists" xml:space="preserve"><value>The destination already exists. Replacement is not allowed. Deny this proposal or choose another folder.</value></data>
-  <data name="Unverified" xml:space="preserve"><value>Could not verify the folder or destination. No report was written. Deny this proposal or choose the folder again and start a new draft.</value></data>
+  <data name="Unverified" xml:space="preserve"><value>Could not verify the folder or destination. No report was written. Deny this proposal or select the current report folder to check it again.</value></data>
   <data name="Deciding" xml:space="preserve"><value>Checking this review…</value></data>
-  <data name="Declined" xml:space="preserve"><value>You denied this proposal. No report was written.</value></data>
+  <data name="Declined" xml:space="preserve"><value>You denied this proposal. The decision was saved. No report was written. Choose a fixture folder to start a new run.</value></data>
   <data name="SimulationEnded" xml:space="preserve"><value>Simulation complete. This review is closed. No report was written.</value></data>
-  <data name="Approve" xml:space="preserve"><value>Approve and create report once</value></data>
+  <data name="Approve" xml:space="preserve"><value>Approve and create weekly-report.md once in the selected folder</value></data>
   <data name="Verify" xml:space="preserve"><value>Choose original folder to compare report (read only)</value></data>
-  <data name="ExistingDetails" xml:space="preserve"><value>Read-only review · No report will be written.&#10;Destination: {1}&#10;Run: {0}&#10;Intended draft:</value></data>
+  <data name="ExistingDetails" xml:space="preserve"><value>Run ID: {0}&#10;Destination: {1}&#10;Read-only review. No report will be written.</value></data>
   <data name="PrepareExisting" xml:space="preserve"><value>Choose original folder to review an existing report (read only)</value></data>
   <data name="PreparingExisting" xml:space="preserve"><value>Checking the selected folder and report against the intended draft. The file will be temporarily locked during review. No report will be written.</value></data>
   <data name="ReviewingExisting" xml:space="preserve"><value>The existing report matches the intended draft exactly. The file is temporarily locked while you review it. No report will be written. A match does not prove who created the file or establish continuity: the file could have changed or been replaced since the interrupted write. Accepting records only the current match in the local journal. The original write remains uncertain and requires separate acknowledgment.</value></data>
@@ -59,7 +84,8 @@
   <data name="ReceiptComparisonMatch" xml:space="preserve"><value>The journal records earlier verification for this run: the created file and its exact contents matched the reviewed report while the exclusive create handle was held. The current file identity and bytes matched at comparison time, but this does not prove continuity since that receipt. The current report is unverified and still requires review. No write will be retried.</value></data>
   <data name="ReceiptComparisonMismatch" xml:space="preserve"><value>The journal records earlier verification for this run: the created file and its exact contents matched the reviewed report while the exclusive create handle was held. The current folder, file or contents did not match or were missing. Comparison does not prove continuity since that receipt. The current report is unverified and still requires review. No write will be retried.</value></data>
   <data name="ReceiptComparisonUnavailable" xml:space="preserve"><value>The journal records earlier verification for this run: the created file and its exact contents matched the reviewed report while the exclusive create handle was held. Comparison unavailable. The evidence or current file could not be checked; comparison does not prove continuity since that receipt. The current report is unverified and still requires review. No write will be retried.</value></data>
-  <data name="Verified" xml:space="preserve"><value>Saved. Verified receipt for this run: the created file and its exact contents matched the reviewed report.</value></data>
+  <data name="VerifiedReportLabel" xml:space="preserve"><value>Report verified at creation</value></data>
+  <data name="Verified" xml:space="preserve"><value>Saved. Verified receipt for this run: the created file and its exact contents matched the reviewed report when read back. This receipt does not track later changes. Choose a fixture folder to start a new run.</value></data>
   <data name="Deny" xml:space="preserve"><value>Deny this proposal</value></data>
   <data name="Recovering" xml:space="preserve"><value>Checking the local draft journal…</value></data>
   <data name="Interrupted" xml:space="preserve"><value>The previous run ended without a pending draft. Choose the fixture again to start a new run.</value></data>

@@ -1,3 +1,4 @@
+using System.Resources;
 using Avalonia.Controls;
 using Avalonia.Input;
 
@@ -5,6 +6,10 @@ namespace Desktop;
 
 public partial class MainWindow : Window
 {
+    public static string SummaryHeading { get; } =
+        new ResourceManager("Desktop.Messages", typeof(MainWindow).Assembly).GetString(nameof(SummaryHeading))
+        ?? throw new MissingManifestResourceException(nameof(SummaryHeading));
+
     public MainWindow()
     {
         InitializeComponent();
@@ -22,11 +27,10 @@ public partial class MainWindow : Window
             if (DataContext is not DraftViewModel model) return;
             model.PropertyChanged += (_, change) =>
             {
-                if (IsVisible && change.PropertyName == nameof(model.Status) && (DraftViewModel.IsReadError(model.State) || model.State is DraftState.Pending
-                    or DraftState.PreparingExisting or DraftState.ReviewingExisting or DraftState.AcceptingExisting
-                    or DraftState.Interrupted or DraftState.JournalDenied or DraftState.JournalFailed
-                    or DraftState.InvalidTransition or DraftState.Declined or DraftState.SimulationEnded
-                    or DraftState.ReviewWrite or DraftState.Verified or DraftState.Acknowledging or DraftState.ClosedUnresolved))
+                if (!IsVisible || change.PropertyName != nameof(model.Status)) return;
+                // Keep Stop focused during generation. Return to the result, never to an approval.
+                if (model.State is not (DraftState.Empty or DraftState.Ready or DraftState.Recovering
+                    or DraftState.Checking or DraftState.Waiting or DraftState.Deciding))
                     StatusText.Focus();
             };
             await model.RecoverAsync();
@@ -39,7 +43,7 @@ public partial class MainWindow : Window
             if (DataContext is DraftViewModel model)
             {
                 await model.SelectCommand.ExecuteAsync(null);
-                if (IsVisible && !DraftViewModel.IsReadError(model.State)) Picker.Focus();
+                if (IsVisible && model.State is DraftState.Empty or DraftState.Ready) Picker.Focus();
             }
         };
     }

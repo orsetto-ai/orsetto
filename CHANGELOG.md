@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.0] - 2027-01-02
+
+This planning pre-release completes a scripted disposable report checkpoint, not a production application or native desktop integration.
+
+### Added
+
+- **Restart-safe grounded report scenario** - Use a bounded Microsoft Agent Framework read turn over two actual synthetic notes, retain the source context and draft under one SQLite run ID, and recover pending review without restoring permissions or approval.
+- **Separate review and write decisions** - Select the current folder after restart, then separately approve the exact saved draft. Verify the new file before showing a non-launching reference; denial leaves the fixture unchanged. Historical receipts remain read-only review, not current verification or automatic retry.
+- **Recoverable summary and failure states** - Preserve the previous summary and draft on a bounded summary timeout, and surface provider failures with the last successful step and a recovery action. Windows scripted approval, denial and full restarts were exercised; native desktop inference and other platforms remain unverified.
+
 ## [0.8.0] - 2027-01-02
 
 This planning pre-release records a disposable agent checkpoint, not a production application or native desktop integration.
