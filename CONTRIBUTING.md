@@ -34,6 +34,10 @@ a stable .NET 10 SDK and does not promote the disposable harness or establish
 production support. Run its restore, Release build and tests separately from
 the prototype.
 
+The [three-OS solution checks](specifications/solution-ci.md) will run the same
+headless commands on unprivileged hosted runners. They will not download models,
+use secrets or establish desktop UI support on those platforms.
+
 ## Submit a pull request
 
 Work on a short-lived branch from `main`. Link the issue, not just the epic, and map each acceptance criterion to a result. Include the exact commands or manual steps used and note anything not exercised. Keep unrelated edits out.
