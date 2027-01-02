@@ -87,7 +87,8 @@ internal static class TrainedProof
             {
                 Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false }
             });
-            inference = new FoundryLocalStreamingBackend(session, reason => evidence?.ObserveFinal(reason));
+            inference = new FoundryLocalStreamingBackend(session, reason => evidence?.ObserveFinal(reason),
+                (canceled, turns) => evidence?.ObserveCancellation(canceled, turns));
         }
         catch
         {
@@ -136,6 +137,38 @@ internal static class TrainedProof
         evidence = new TurnEvidence();
         useDeadline = true;
         await StopTurn(client, backend, true, deadline, result);
+
+        result["stage"] = 13;
+        evidence = new TurnEvidence();
+        using CancellationTokenSource caller = new();
+        Stopwatch cancellation = Stopwatch.StartNew();
+        try
+        {
+            await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(
+                [new ChatMessage(ChatRole.User, "List fifty fictional planets, one per line.")],
+                cancellationToken: caller.Token))
+            {
+                evidence.ObserveUpdate(update, cancellation.Elapsed.TotalMilliseconds);
+                if (!caller.IsCancellationRequested)
+                {
+                    cancellation.Restart();
+                    caller.Cancel();
+                }
+            }
+            throw new InvalidOperationException("Cancellation did not win.");
+        }
+        catch (OperationCanceledException) when (caller.IsCancellationRequested)
+        {
+            await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        evidence.ValidateCanceled();
+        Require(backend.Active == 0 && backend.MaximumActive == 1 && client.TakeFailure() is null);
+        result["native_cancel_cleanup_ms"] = cancellation.Elapsed.TotalMilliseconds;
+        result["native_cancel_won"] = 1;
+        evidence = new TurnEvidence();
+        await CompleteTurn(client, evidence, [new ChatMessage(ChatRole.User, "Say hello.")], Stopwatch.StartNew());
+        Require(backend.MaximumActive == 1);
+        result["native_cancel_recovery"] = 1;
     }
 
     internal static async Task<string> CompleteTurn(StreamingChatClient client, TurnEvidence evidence,
@@ -208,6 +241,9 @@ internal static class TrainedProof
         private readonly Queue<ChatResponseUpdate> published = new();
         private readonly object gate = new();
         private FinishReason finalReason;
+        private int cancellationObservations;
+        private bool terminalCanceled;
+        private ulong committedTurns;
         internal int Terminals { get; private set; }
         internal int Updates { get; private set; }
         internal double FirstTokenMilliseconds { get; private set; }
@@ -236,9 +272,25 @@ internal static class TrainedProof
             }
         }
 
+        internal void ObserveCancellation(bool canceled, ulong turns)
+        {
+            lock (gate)
+            {
+                cancellationObservations++;
+                terminalCanceled = canceled;
+                committedTurns = turns;
+            }
+        }
+
         internal void ValidateCompleted()
         {
             lock (gate) Require(Updates > 0 && published.Count == 0 && Terminals == 1 && finalReason == FinishReason.Stop);
+        }
+
+        internal void ValidateCanceled()
+        {
+            lock (gate) Require(Updates > 0 && Terminals == 0 && cancellationObservations == 1
+                && terminalCanceled && committedTurns == 0);
         }
     }
 
@@ -253,7 +305,13 @@ internal static class TrainedProof
             Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
         {
             int active = Interlocked.Increment(ref Active);
-            MaximumActive = Math.Max(MaximumActive, active);
+            int previous = Volatile.Read(ref MaximumActive);
+            while (active > previous)
+            {
+                int observed = Interlocked.CompareExchange(ref MaximumActive, active, previous);
+                if (observed == previous) break;
+                previous = observed;
+            }
             try
             {
                 await inner.RunAsync(messages, options, async update =>

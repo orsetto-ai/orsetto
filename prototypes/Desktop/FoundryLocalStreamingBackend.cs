@@ -25,8 +25,9 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
 
     // An empty session transfers to this adapter for exclusive use and disposal.
     // The caller must not retain access after transfer; populated sessions stay caller-owned.
-    internal FoundryLocalStreamingBackend(ChatSession session, Action<FinishReason>? observeFinal = null)
-        : this(new NativeSession(session, observeFinal)) { }
+    internal FoundryLocalStreamingBackend(ChatSession session, Action<FinishReason>? observeFinal = null,
+        Action<bool, ulong>? observeCancellation = null)
+        : this(new NativeSession(session, observeFinal, observeCancellation)) { }
 
     internal FoundryLocalStreamingBackend(IFoundryStreamingSession session)
     {
@@ -74,6 +75,22 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
     {
         if (reason != FinishReason.Stop)
             throw new InferenceFailedException();
+    }
+
+    internal static async Task ObserveCancellationAsync<T>(Task<T> terminal, Func<ulong> turnCount,
+        Action<bool, ulong> observe) where T : IDisposable
+    {
+        bool canceled;
+        try
+        {
+            using T result = await terminal.ConfigureAwait(false);
+            canceled = false;
+        }
+        catch (OperationCanceledException) when (terminal.IsCanceled)
+        {
+            canceled = true;
+        }
+        observe(canceled, turnCount());
     }
 
     public async Task RunAsync(IEnumerable<ChatMessage> messages, ChatOptions? options,
@@ -133,12 +150,15 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
     {
         private readonly ChatSession session;
         private readonly Action<FinishReason>? observeFinal;
+        private readonly Action<bool, ulong>? observeCancellation;
 
-        internal NativeSession(ChatSession session, Action<FinishReason>? observeFinal)
+        internal NativeSession(ChatSession session, Action<FinishReason>? observeFinal,
+            Action<bool, ulong>? observeCancellation)
         {
             ArgumentNullException.ThrowIfNull(session);
             this.session = session;
             this.observeFinal = observeFinal;
+            this.observeCancellation = observeCancellation;
         }
 
         public ulong TurnCount => session.TurnCount;
@@ -156,15 +176,24 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
             }
 
             await using var response = session.ProcessStreamingRequestAsync(request, cancellationToken);
-            await foreach (var item in response.WithCancellation(cancellationToken).ConfigureAwait(false))
+            try
             {
-                using (item)
+                await foreach (var item in response.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
-                    if (item is not TextItem text)
-                        throw new NotSupportedException("Foundry Local returned an unsupported response item.");
-                    if (text.Text.Length != 0)
-                        await publish(new ChatResponseUpdate(ChatRole.Assistant, text.Text)).ConfigureAwait(false);
+                    using (item)
+                    {
+                        if (item is not TextItem text)
+                            throw new NotSupportedException("Foundry Local returned an unsupported response item.");
+                        if (text.Text.Length != 0)
+                            await publish(new ChatResponseUpdate(ChatRole.Assistant, text.Text)).ConfigureAwait(false);
+                    }
                 }
+            }
+            catch (OperationCanceledException) when (observeCancellation is not null)
+            {
+                await ObserveCancellationAsync(response.FinalResponse, () => session.TurnCount,
+                    observeCancellation).ConfigureAwait(false);
+                throw;
             }
 
             using var finalResponse = await response.FinalResponse.ConfigureAwait(false);

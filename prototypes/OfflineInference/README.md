@@ -96,6 +96,13 @@ computation was still running when cancellation occurred. Limits and CPU/RAM
 requirements on other devices are unverified, so resource exhaustion, missing
 natural `Stop` or incompatibility may produce a valid failure rather than a proof.
 
+The trained probe also requests cancellation after a delivered update without
+holding publication. It will require a canceled SDK terminal task, no committed
+turn, cleanup and a successful subsequent request; if completion wins the race,
+the probe will fail. This additional check has not yet been run against the
+native runtime. Even if it passes, it will not establish that native computation
+was active when cancellation was requested.
+
 The manual workflow defaults to the synthetic proof. To select the trained
 proof, a future dispatcher must choose `trained` and enable both `authorized`
 and `trained_authorized`. Otherwise the trained job is skipped; a skipped job

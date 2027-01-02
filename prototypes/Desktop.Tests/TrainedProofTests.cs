@@ -136,6 +136,64 @@ public sealed class TrainedProofTests
             client, evidence, [new ChatMessage(ChatRole.User, "synthetic")], Stopwatch.StartNew()));
     }
 
+    [Theory]
+    [InlineData(true, 0, true)]
+    [InlineData(false, 0, false)]
+    [InlineData(true, 1, false)]
+    public void CancellationEvidenceRequiresCanceledTerminalAndNoCommittedTurn(
+        bool canceled, ulong turns, bool accepted)
+    {
+        TrainedProof.TurnEvidence evidence = new();
+        ChatResponseUpdate update = new(ChatRole.Assistant, "synthetic");
+        evidence.ObservePublication(update);
+        evidence.ObserveUpdate(update, 1);
+        evidence.ObserveCancellation(canceled, turns);
+        if (accepted)
+            evidence.ValidateCanceled();
+        else
+            Assert.Throws<InvalidOperationException>(evidence.ValidateCanceled);
+    }
+
+    [Fact]
+    public void MissingOrDuplicateCancellationObservationCannotSucceed()
+    {
+        TrainedProof.TurnEvidence evidence = new();
+        ChatResponseUpdate update = new(ChatRole.Assistant, "synthetic");
+        evidence.ObservePublication(update);
+        evidence.ObserveUpdate(update, 1);
+        Assert.Throws<InvalidOperationException>(evidence.ValidateCanceled);
+        evidence.ObserveCancellation(true, 0);
+        evidence.ObserveCancellation(true, 0);
+        Assert.Throws<InvalidOperationException>(evidence.ValidateCanceled);
+    }
+
+    [Fact]
+    public async Task TerminalObservationDistinguishesCancellationCompletionAndFailure()
+    {
+        List<(bool Canceled, ulong Turns)> observed = [];
+        void Record(bool canceled, ulong turns) => observed.Add((canceled, turns));
+        using CancellationTokenSource canceled = new();
+        canceled.Cancel();
+        await FoundryLocalStreamingBackend.ObserveCancellationAsync(
+            Task.FromCanceled<CancellationTokenSource>(canceled.Token), () => 0, Record);
+        DisposableEvidence completed = new();
+        await FoundryLocalStreamingBackend.ObserveCancellationAsync(Task.FromResult(completed), () => 1, Record);
+        Assert.True(completed.Disposed);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FoundryLocalStreamingBackend.ObserveCancellationAsync(
+                Task.FromException<CancellationTokenSource>(new InvalidOperationException("synthetic")), () => 0, Record));
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            FoundryLocalStreamingBackend.ObserveCancellationAsync(
+                Task.FromException<CancellationTokenSource>(new OperationCanceledException("synthetic")), () => 0, Record));
+        Assert.Equal([(true, 0UL), (false, 1UL)], observed);
+    }
+
+    private sealed class DisposableEvidence : IDisposable
+    {
+        public bool Disposed { get; private set; }
+        public void Dispose() => Disposed = true;
+    }
+
     private sealed class FailingBackend(TrainedProof.TurnEvidence evidence, Action? stop = null) : IStreamingBackend
     {
         public async Task RunAsync(IEnumerable<ChatMessage> messages, ChatOptions? options,

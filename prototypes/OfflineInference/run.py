@@ -39,9 +39,10 @@ RESULT_KEYS = {
     "terminal_results", "peak_working_set_bytes", "second_turn", "busy_rejected",
     "cancel_cleanup_ms", "timeout_cleanup_ms", "unavailable_model",
 }
+TRAINED_RESULT_KEYS = {"native_cancel_won", "native_cancel_cleanup_ms", "native_cancel_recovery"}
 SDK_ERROR_CATEGORIES = frozenset(range(9))
 MANAGED_ERROR_CATEGORIES = frozenset(range(5))
-NATIVE_FAILURE_STAGES = {0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+NATIVE_FAILURE_STAGES = {0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
 HOST_STAGES = {20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36, 40, 41}
 
 
@@ -270,7 +271,8 @@ def read_result(archive, offline, trained=False):
         source = bundle.extractfile(members[0])
         require(source is not None)
         result = json.loads(source.read())
-    require(type(result) is dict and set(result) <= RESULT_KEYS | {"sdk_error_category", "managed_error_category"})
+    require(type(result) is dict and set(result) <= RESULT_KEYS | (TRAINED_RESULT_KEYS if trained else set())
+            | {"sdk_error_category", "managed_error_category"})
     require(all(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 2**53
                 for value in result.values()))
     require(result.get("passed") in {0, 1})
@@ -283,18 +285,22 @@ def read_result(archive, offline, trained=False):
                 and result["managed_error_category"] in MANAGED_ERROR_CATEGORIES)
     if result["passed"] == 0:
         require(result.get("stage") in (NATIVE_FAILURE_STAGES if offline else {0, 1}))
+        require(result.get("stage") != 13 or trained)
         require(result.get("error") in {1, 2, 3, 4})
         names = ["passed", "stage", "error"]
         names.extend(name for name in ("sdk_error_category", "managed_error_category") if name in result)
         return {name: int(result[name]) for name in names}
     require(result.get("error") == 0 and result.get("stage") == (3 if offline else 1))
     if offline:
-        require(set(result) == RESULT_KEYS)
+        require(set(result) == RESULT_KEYS | (TRAINED_RESULT_KEYS if trained else set()))
         require(result["updates"] >= (1 if trained else 2) and result["terminal_results"] == 1)
         require(all(result[name] == 1 for name in ("second_turn", "busy_rejected", "unavailable_model")))
         require(result["first_token_ms"] <= result["completion_ms"] < (180000 if trained else 15000))
         require(result["cancel_cleanup_ms"] < (10000 if trained else 5000)
                 and result["timeout_cleanup_ms"] < (10000 if trained else 5000))
+        if trained:
+            require(result["native_cancel_won"] == 1 and result["native_cancel_recovery"] == 1)
+            require(result["native_cancel_cleanup_ms"] < 10000)
     return result
 
 
