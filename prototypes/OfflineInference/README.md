@@ -72,8 +72,10 @@ backend without initializing the SDK. The
 [confined native run](https://github.com/orsetto-ai/orsetto/actions/runs/53308254481)
 passed this path on Linux x64 with the pinned model and an invented missing name.
 The later cleanup error-propagation change has synthetic tests but has not been
-run against the native SDK. The proof does not establish compatibility with a
-user's cache or desktop dispatch.
+run against the native SDK. The next run will also require the SDK to report
+the registered model as cached at the expected `/model` path before loading.
+Local registration references the supplied directory; it is not proof of an
+SDK-downloaded cache or compatibility with a user's cache or desktop dispatch.
 
 The connected preparation process will fetch exactly these public files with
 no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:

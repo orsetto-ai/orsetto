@@ -109,6 +109,8 @@ internal static class TrainedProof
         {
             creationAttempts++;
             Require(string.Equals(model.Id, ModelId, StringComparison.Ordinal));
+            Require(await model.IsCachedAsync());
+            Require(string.Equals(Path.GetFullPath(await model.GetPathAsync()), "/model", StringComparison.Ordinal));
             loaded = model;
             await model.LoadAsync();
             ChatSession session = new(model);
