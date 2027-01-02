@@ -74,6 +74,33 @@ class ProofTests(unittest.TestCase):
                 fetch.assert_not_called()
                 command.assert_not_called()
 
+    def test_direct_container_calls_reject_undeclared_or_self_hosted_execution(self):
+        for platform, environment in [
+            ("win32", {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}),
+            ("linux", {}),
+            ("linux", {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"}),
+        ]:
+            for offline in (False, True):
+                with self.subTest(platform=platform, environment=environment, offline=offline), \
+                        patch.object(run.sys, "platform", platform), \
+                        patch.dict(run.os.environ, environment, clear=True), \
+                        patch.object(run, "command") as command:
+                    with self.assertRaises(ValueError):
+                        run.run_container("synthetic", offline)
+                    command.assert_not_called()
+
+    def test_declared_hosted_runner_reaches_only_the_mocked_container_command(self):
+        for offline in (False, True):
+            with self.subTest(offline=offline), \
+                    patch.object(run, "command", side_effect=ValueError("synthetic")) as command, \
+                    patch.object(run.sys, "platform", "linux"), \
+                    patch.dict(run.os.environ, {"GITHUB_ACTIONS": "true",
+                                                "RUNNER_ENVIRONMENT": "github-hosted"}, clear=True):
+                with self.assertRaises(run.ProofFailure) as failure:
+                    run.run_container("synthetic", offline)
+                self.assertEqual(failure.exception.stage, 30)
+                self.assertEqual(command.call_count, 1)
+
     def test_original_eos_and_old_second_prompt_cannot_pass(self):
         for prompt, eos in [(run.FIRST_PROMPT, 1),
                             (run.FIRST_PROMPT + run.FIRST_TEXT + "[user]Again.[assistant]", 15)]:
@@ -193,7 +220,7 @@ class ProofTests(unittest.TestCase):
 
     def test_failed_container_artifact_preserves_native_stage_before_exit_check(self):
         identifier = "a" * 64
-        with patch.object(run, "command", side_effect=[
+        with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=[
             identifier.encode(), json.dumps([container()]).encode(), b"", b"1",
             archive({"passed": 0, "stage": 5, "error": 4, "updates": 2}), b"",
         ]) as command:
@@ -221,7 +248,8 @@ class ProofTests(unittest.TestCase):
             (b"not a tar: synthetic secret", True, 34, 5),
             (archive({"passed": 1, "stage": 1, "error": 0}), False, 35, 6),
         ]:
-            with self.subTest(stage=stage), patch.object(run, "command", side_effect=[
+            with self.subTest(stage=stage), patch.object(run, "require_hosted_runner"), \
+                    patch.object(run, "command", side_effect=[
                 identifier.encode(), json.dumps([container(offline)]).encode(),
                 b"", b"1", artifact, b"",
             ]):
@@ -232,7 +260,7 @@ class ProofTests(unittest.TestCase):
     def test_cleanup_failure_preserves_primary_failure_without_payload(self):
         identifier = "a" * 64
         payload = "synthetic model text, SDK log, credential, private path"
-        with patch.object(run, "command", side_effect=[
+        with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=[
             identifier.encode(), json.dumps([container()]).encode(), b"", b"1",
             archive({"passed": 0, "stage": 7, "error": 4}),
             run.subprocess.CalledProcessError(1, [payload], stderr=payload),
@@ -309,7 +337,7 @@ class ProofTests(unittest.TestCase):
 
     def test_failed_inspection_never_starts_container(self):
         identifier = "a" * 64
-        with patch.object(run, "command") as command:
+        with patch.object(run, "require_hosted_runner"), patch.object(run, "command") as command:
             info = container()
             info["HostConfig"]["NetworkMode"] = "host"
             command.side_effect = [identifier.encode(), json.dumps([info]).encode(), b""]

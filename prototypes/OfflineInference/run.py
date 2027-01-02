@@ -121,6 +121,12 @@ def require(condition):
         raise ValueError("Proof condition failed.")
 
 
+def require_hosted_runner():
+    # These environment values are a misuse guard, not authenticated provenance.
+    require(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true")
+    require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")
+
+
 def verify_blob(data, size, identity):
     require(len(data) == size)
     header = f"blob {size}\0".encode("ascii")
@@ -246,6 +252,7 @@ def read_result(archive, offline):
 
 
 def run_container(seccomp, offline):
+    require_hosted_runner()
     identifier = None
     try:
         args = [
@@ -289,8 +296,7 @@ def main():
     with phase(20):
         require(sys.argv[1:] == ["--run"])
         require_natural_stop_fixture()
-        require(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true")
-        require(os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted")
+        require_hosted_runner()
         root = Path(__file__).resolve().parent
         context = root / ".proof-context"
         require(not context.exists())

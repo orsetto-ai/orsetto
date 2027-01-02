@@ -328,7 +328,10 @@ SDK initialization, finish reason or cancellation behavior; those require the
 separate authorized disposable proof.
 
 Do not run the native executable or `run.py --run` on a contributor's host.
-The latter will also reject non-Linux and non-GitHub-hosted execution.
+The entry point and `run_container` helper will reject non-Linux systems and
+missing or self-hosted runner declarations before container commands. These
+environment values are not authenticated runner provenance or a security
+boundary; do not override them or invoke other helpers to bypass this check.
 The disposable Linux x64 result will not establish Windows, Linux ARM64 or
 macOS support. Intel macOS has no Foundry Local 2.5.0 native asset. Accessibility,
 localization and the actual Avalonia window are unaffected and will not be tested
