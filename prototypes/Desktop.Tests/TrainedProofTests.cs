@@ -11,6 +11,31 @@ namespace Desktop.Tests;
 public sealed class TrainedProofTests
 {
     [Fact]
+    public async Task CachedPathRejectsUncachedModelsBeforeRequestingPath()
+    {
+        int paths = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            TrainedProof.VerifyCachedPathAsync(() => Task.FromResult(false), () =>
+            {
+                paths++;
+                return Task.FromResult("synthetic");
+            }, "synthetic"));
+        Assert.Equal(0, paths);
+    }
+
+    [Fact]
+    public async Task CachedPathRequiresTheExpectedDirectory()
+    {
+        string expected = Path.Combine(Path.GetTempPath(), "synthetic-model");
+        string other = Path.Combine(Path.GetTempPath(), "other-model");
+        await TrainedProof.VerifyCachedPathAsync(
+            () => Task.FromResult(true), () => Task.FromResult(expected), expected);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            TrainedProof.VerifyCachedPathAsync(
+                () => Task.FromResult(true), () => Task.FromResult(other), expected));
+    }
+
+    [Fact]
     public async Task CleanupRunsAfterFailureAndPreservesBothErrors()
     {
         InvalidOperationException operationFailure = new("synthetic operation");

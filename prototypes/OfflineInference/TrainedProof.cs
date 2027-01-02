@@ -96,6 +96,13 @@ internal static class TrainedProof
         return await create(model);
     }
 
+    internal static async Task VerifyCachedPathAsync(
+        Func<Task<bool>> isCached, Func<Task<string>> getPath, string expectedPath)
+    {
+        Require(await isCached());
+        Require(string.Equals(Path.GetFullPath(await getPath()), Path.GetFullPath(expectedPath), StringComparison.Ordinal));
+    }
+
     private static async Task RunTurns(ICatalog catalog, Dictionary<string, double> result)
     {
         IModel? loaded = null;
@@ -109,8 +116,7 @@ internal static class TrainedProof
         {
             creationAttempts++;
             Require(string.Equals(model.Id, ModelId, StringComparison.Ordinal));
-            Require(await model.IsCachedAsync());
-            Require(string.Equals(Path.GetFullPath(await model.GetPathAsync()), "/model", StringComparison.Ordinal));
+            await VerifyCachedPathAsync(() => model.IsCachedAsync(), () => model.GetPathAsync(), "/model");
             loaded = model;
             await model.LoadAsync();
             ChatSession session = new(model);
