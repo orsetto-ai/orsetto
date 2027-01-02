@@ -19,13 +19,25 @@ be wired into the app on that evidence. An upstream CI-specific early return for
 `ORT_DISABLE_TELEMETRY` is a verified no-egress boundary. No cloud fallback or
 listener is enabled by this boundary.
 
+The v2.5.0 managed configuration exposes `DisableNonessentialTelemetry`; its
+documentation explicitly says ProcessInfo may still be sent. The pinned native
+implementation also says the event is uploaded when possible and records app
+version, publisher, OS name and version, architecture, process name, device-info
+status and container status. It provides no documented production setting that
+suppresses this event. `ORT_DISABLE_TELEMETRY` suppresses nonessential uploads,
+not ProcessInfo. Do not set a CI marker in a desktop run to reach the SDK's
+CI-only hard-disable branch. Sources: [managed configuration][managed-config],
+[native telemetry][native-telemetry].
+
 In SDK 2.5.0, `GetCachedModelsAsync()` on the default public catalog is not an
 offline guard: [cached-model enumeration populates the catalog][cached-models],
 and [public catalog population attempts a live fetch][public-catalog] before
 falling back to its snapshot. The [local catalog][local-catalog] uses a local
 registration index, but compatibility with the selected public-cache model and
-its runtime components remains unverified. These observations do not establish
-an egress boundary.
+its runtime components remains unverified. The managed API permits registering
+caller-owned model assets and supplying execution-provider metadata, but that
+route has not been exercised against the cached model and installed runtime.
+These observations do not establish an egress boundary.
 
 The SDK's desktop Windows HTTP client selects [WinHTTP][winhttp]. Its pinned
 1DS dependency also uses WinHTTP with [automatic proxy discovery][1ds-proxy].
@@ -93,6 +105,8 @@ transitions. These tests are not evidence of native SDK behavior.
 [cached-models]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/base_model_catalog.cc#L581-L607
 [public-catalog]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/azure_model_catalog.cc#L168-L209
 [local-catalog]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/local_model_catalog.cc#L220-L240
+[managed-config]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cs/src/Configuration.cs
+[native-telemetry]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/telemetry/one_ds_telemetry.cc#L208-L238
 [winhttp]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/http/http_client.cc#L98-L108
 [1ds-proxy]: https://github.com/microsoft/cpp_client_telemetry/blob/v3.10.309.1/lib/http/HttpClient_WinHttp.cpp#L1541-L1550
 [winml-ensure]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/ep_detection/winml_ep_bootstrapper.cc#L141-L170
