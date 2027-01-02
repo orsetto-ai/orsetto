@@ -6,6 +6,12 @@ explicitly derived EOS15 fixture, with the ONNX graph byte-for-byte unchanged.
 The separate trained proof uses a pinned public Qwen conversion. Neither
 establishes desktop production isolation or SDK-downloaded user-cache compatibility.
 
+Issue #40 separates the deterministic
+[fake-client test lane](../../specifications/model-evaluation-lanes.md) from
+the manually authorized trained-model evaluation below. The test lane does not
+initialize Foundry or acquire model weights; the live proof is a distinct
+networked preparation plus confined native run.
+
 This disposable proof records the bounded prototype criteria of issue #28 under
 epic #6, following the package inventory in #26. Its verified native combination
 is the pinned CPU model and fixed synthetic prompts in the confined Linux x64

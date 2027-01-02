@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.11.2] - 2027-01-02
+
+This planning pre-release separates contributor test lanes, not production inference or desktop support.
+
+### Added
+
+- **Repeatable fake-client checks** - Run disposable synthetic model and temporary-directory tests separately from model acquisition, with SHA-pinned .NET and Python setup actions on a hosted Windows runner.
+- **Explicit native evaluation boundary** - Document separately authorized model acquisition, exact model identities, prerequisites and numeric metrics. Reuse the linked native checkpoint honestly; missing assets and incomplete results remain unavailable or failed, never successful inference.
+
 ## [0.11.1] - 2027-01-02
 
 This planning pre-release adds contributor CI, not production support or a desktop/model graduation.

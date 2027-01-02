@@ -1,0 +1,39 @@
+name: Prototype fake-client tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  fake-client-tests:
+    name: Fake-client tests (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Report selected SDK
+        run: dotnet --version
+      - name: Run disposable fake-client and temporary-directory tests
+        run: dotnet test prototypes\Desktop.Tests\Desktop.Tests.csproj --configuration Release --verbosity minimal
+      - name: Report Python version
+        run: python --version
+      - name: Run synthetic proof-orchestration tests
+        working-directory: prototypes\OfflineInference
+        run: python -B -m unittest test_run.py test_trained_run.py test_agent_run.py
