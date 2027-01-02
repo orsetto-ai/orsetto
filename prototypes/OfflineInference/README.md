@@ -181,13 +181,23 @@ one observed `Stop` final response and no overlap. Only then will it unregister
 the model and dispose the fresh manager. The parser will require
 `cached_restart_resolved=1` and `cached_restart_turn=1`.
 
-This extension has not been run natively. Missing, uncached or changed-path
+The [SDK-manager reinitialization run](https://github.com/orsetto-ai/orsetto/actions/runs/53316920711)
+passed on Linux x64 at revision `75566c4c42ff90f5f948edc4f057abd78913471a`.
+It resolved the preserved local registration and completed the fresh manager's
+turn without re-registering; model unloading, unregistration and manager disposal
+also completed. Both native cancellation and the unheld scheduled timeout passed
+again in this run. The temporary trigger and label were removed.
+Missing, uncached or changed-path
 registration must fail before loading; initialization, inference and cleanup
 failures must not be retried or converted into success. If fresh initialization
 fails, no disposed manager will be reused for unregistration: the confined
 container's private state will be discarded by the existing container cleanup.
 This is SDK-manager reinitialization, not process restart, crash recovery,
 production desktop integration or an SDK-downloaded public-cache fixture.
+
+```json
+{"busy_rejected":1,"cached_restart_resolved":1,"cached_restart_turn":1,"cancel_cleanup_ms":18.5036,"completion_ms":566.4551,"error":0,"first_token_ms":415.9898,"native_cancel_cleanup_ms":18.2384,"native_cancel_recovery":1,"native_cancel_won":1,"native_timeout_cleanup_ms":65.1205,"native_timeout_recovery":1,"native_timeout_won":1,"passed":1,"peak_working_set_bytes":1562390528,"second_turn":1,"stage":3,"terminal_results":1,"timeout_cleanup_ms":64.6324,"unavailable_model":1,"updates":9}
+```
 
 The [authorized GitHub-hosted run](https://github.com/orsetto-ai/orsetto/actions/runs/53292504991) used commit
 `5b4b4da28f6f3fa70c1494418f57f003e8677f11` and returned only the

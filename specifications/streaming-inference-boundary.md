@@ -140,8 +140,13 @@ changed-path registrations must prevent loading; initialization and cleanup
 failures will be sanitized and never retried. If fresh initialization fails, the
 old manager will not be reused: container cleanup will discard the private state.
 The trained parser will require `cached_restart_resolved=1` and
-`cached_restart_turn=1`. This extension has not been run natively. It is
-SDK-manager reinitialization, not process restart, crash recovery, public
+`cached_restart_turn=1`. The [SDK-manager reinitialization run](https://github.com/orsetto-ai/orsetto/actions/runs/53316920711)
+passed on Linux x64 at revision `75566c4c42ff90f5f948edc4f057abd78913471a`:
+the fresh manager resolved the preserved registration and completed its turn
+without re-registering; model unloading, unregistration and manager disposal
+also completed. The temporary trigger and label were removed. Windows and macOS
+native reinitialization were not tested. This is SDK-manager reinitialization,
+not process restart, crash recovery, public
 SDK-downloaded cache compatibility or native desktop integration.
 
 For the pinned generator path, source inspection identifies a limitation:
