@@ -74,12 +74,20 @@ internal static class Program
         }
         else
         {
-            Require(args[0] == "--offline");
+            Require(args[0] is "--offline" or "--trained");
             result["stage"] = (double)ProofStage.Confinement;
             await ValidateConfinement();
             result["stage"] = (double)ProofStage.Fixture;
-            ValidateFixture();
-            await RunNative(result);
+            if (args[0] == "--trained")
+            {
+                TrainedProof.ValidateAssets("/model");
+                await TrainedProof.RunAsync(result);
+            }
+            else
+            {
+                ValidateFixture();
+                await RunNative(result);
+            }
             result["stage"] = (double)ProofStage.Completed;
         }
     }

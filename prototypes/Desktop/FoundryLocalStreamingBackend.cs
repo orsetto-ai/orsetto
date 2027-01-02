@@ -25,7 +25,8 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
 
     // An empty session transfers to this adapter for exclusive use and disposal.
     // The caller must not retain access after transfer; populated sessions stay caller-owned.
-    internal FoundryLocalStreamingBackend(ChatSession session) : this(new NativeSession(session)) { }
+    internal FoundryLocalStreamingBackend(ChatSession session, Action<FinishReason>? observeFinal = null)
+        : this(new NativeSession(session, observeFinal)) { }
 
     internal FoundryLocalStreamingBackend(IFoundryStreamingSession session)
     {
@@ -131,11 +132,13 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
     private sealed class NativeSession : IFoundryStreamingSession
     {
         private readonly ChatSession session;
+        private readonly Action<FinishReason>? observeFinal;
 
-        internal NativeSession(ChatSession session)
+        internal NativeSession(ChatSession session, Action<FinishReason>? observeFinal)
         {
             ArgumentNullException.ThrowIfNull(session);
             this.session = session;
+            this.observeFinal = observeFinal;
         }
 
         public ulong TurnCount => session.TurnCount;
@@ -165,6 +168,7 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
             }
 
             using var finalResponse = await response.FinalResponse.ConfigureAwait(false);
+            observeFinal?.Invoke(finalResponse.FinishReason);
             return finalResponse.FinishReason;
         }
 

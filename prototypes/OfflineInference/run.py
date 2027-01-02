@@ -214,7 +214,7 @@ def command(*args, timeout=600):
                           stderr=subprocess.PIPE, timeout=timeout, env=environment).stdout
 
 
-def validate_container(info, offline):
+def validate_container(info, offline, trained=False):
     host, config = info["HostConfig"], info["Config"]
     require(host["NetworkMode"] == "none" and host["LogConfig"]["Type"] == "none")
     require(host["Dns"] == ["127.0.0.1"] and config["Hostname"] == "orsetto-offline-proof")
@@ -235,10 +235,10 @@ def validate_container(info, offline):
     require(environment["HOME"] == "/state" and environment["DOTNET_EnableDiagnostics"] == "0")
     require(environment["ORSETTO_OFFLINE_PROOF"] == "1")
     require(config["Entrypoint"] == ["dotnet", "/app/OfflineInference.dll"])
-    require(config["Cmd"] == ["--offline" if offline else "--positive"])
+    require(config["Cmd"] == [("--trained" if trained else "--offline") if offline else "--positive"])
 
 
-def read_result(archive, offline):
+def read_result(archive, offline, trained=False):
     require(len(archive) < 32768)
     with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
         members = bundle.getmembers()
@@ -266,15 +266,17 @@ def read_result(archive, offline):
     require(result.get("error") == 0 and result.get("stage") == (3 if offline else 1))
     if offline:
         require(set(result) == RESULT_KEYS)
-        require(result["updates"] > 1 and result["terminal_results"] == 1)
+        require(result["updates"] >= (1 if trained else 2) and result["terminal_results"] == 1)
         require(all(result[name] == 1 for name in ("second_turn", "busy_rejected", "unavailable_model")))
-        require(result["first_token_ms"] <= result["completion_ms"] < 15000)
-        require(result["cancel_cleanup_ms"] < 5000 and result["timeout_cleanup_ms"] < 5000)
+        require(result["first_token_ms"] <= result["completion_ms"] < (180000 if trained else 15000))
+        require(result["cancel_cleanup_ms"] < (10000 if trained else 5000)
+                and result["timeout_cleanup_ms"] < (10000 if trained else 5000))
     return result
 
 
-def run_container(seccomp, offline):
+def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=None):
     require_hosted_runner()
+    require((model_directory is not None) == (trained and offline))
     identifier = None
     try:
         args = [
@@ -288,21 +290,23 @@ def run_container(seccomp, offline):
         ]
         if offline:
             args += ["--security-opt", f"seccomp={seccomp}"]
-        args += [IMAGE, "--offline" if offline else "--positive"]
+        args += [image, ("--trained" if trained else "--offline") if offline else "--positive"]
         with phase(30):
             identifier = command(*args).decode("ascii").strip()
             require(len(identifier) == 64 and all(c in "0123456789abcdef" for c in identifier))
         with phase(31):
+            if model_directory is not None:
+                command("docker", "cp", f"{model_directory}/.", f"{identifier}:/model", timeout=120)
             info = json.loads(command("docker", "inspect", identifier))[0]
-            validate_container(info, offline)
+            validate_container(info, offline, trained)
         # This is the first start of the container, after inspecting its settings.
         with phase(32):
             command("docker", "start", identifier, timeout=30)
         with phase(33):
-            exit_code = command("docker", "wait", identifier, timeout=120).strip()
+            exit_code = command("docker", "wait", identifier, timeout=720 if trained else 120).strip()
         with phase(34, error=5):
             archive = command("docker", "cp", f"{identifier}:/state/result.json", "-", timeout=30)
-            result = read_result(archive, offline)
+            result = read_result(archive, offline, trained)
         if result["passed"] == 0:
             raise ProofFailure(result["stage"], result["error"], result.get("sdk_error_category"),
                                result.get("managed_error_category"))
@@ -332,7 +336,7 @@ def main():
             (context / "Desktop").mkdir()
             (context / "model").mkdir()
             (context / "docker-config").mkdir()
-            for name in ("OfflineInference.csproj", "NuGet.Config", "Program.cs",
+            for name in ("OfflineInference.csproj", "NuGet.Config", "Program.cs", "TrainedProof.cs",
                          "InitializationDiagnostics.cs", "packages.lock.json"):
                 source = root / name
                 require(source.is_file() and not source.is_symlink())

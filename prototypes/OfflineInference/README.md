@@ -8,10 +8,83 @@ tiny untrained fixture, not Qwen or a trained model. The adapter's finish-reason
 check in `c866a40` remains intact.
 
 This proposed disposable proof will address part of issue #28 under epic #6,
-following the package inventory in #26. It will not change the desktop runtime,
-download a trained model, use a user cache, or establish production support.
+following the package inventory in #26. Neither mode will change the desktop
+runtime, use a user cache, or establish production support. The synthetic mode
+will not download a trained model; the separate trained mode will.
 Production cached-model compatibility and a complete isolation result remain
 unverified.
+
+## Separate trained-model candidate
+
+The separate `trained_run.py --run` path is an opt-in proposal; **it has not
+been run**. It does not replace the synthetic proof.
+Its public candidate is
+[`techierathore/Qwen2.5-0.5B-Instruct-onnx-genai` at
+`c056eda7447d7df98eba0950ffabd1f95d7aab55`](https://huggingface.co/techierathore/Qwen2.5-0.5B-Instruct-onnx-genai/tree/c056eda7447d7df98eba0950ffabd1f95d7aab55).
+The publisher describes an Apache-2.0, INT4 CPU conversion of a trained
+Qwen2.5-0.5B-Instruct model. The source, conversion, license claim, model
+compatibility with Foundry Local 2.5.0 and actual native behavior have not been
+independently validated by this proof.
+
+The connected preparation process will fetch exactly these public files with
+no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:
+ordinary files to the exact pinned Hugging Face resolve-cache path, LFS files
+to `us.aws.cdn.hf.co`. HEAD requests observed those routes; a different route
+will fail closed. The signed destination URL is not logged. Streaming downloads
+are bounded by expected byte count, SHA-256, per-I/O timeout and a ten-minute
+per-file deadline. The fresh private build context and container are discarded.
+Candidate files are kept outside the image build context and copied into the
+stopped container before its settings are inspected and it is started; they
+therefore do not enter model-bearing build layers. Each file is checked again
+inside confinement before SDK initialization.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `model.onnx` | 191,725 | `4bab94c84fbdd6f3ef6351505aa3cad6d8011e99c5886b2e3def4ddd99f74cd3` |
+| `model.onnx.data` | 320,970,752 | `049349730cf56adaf79e2444c11eddc76ac4b114b2953c3959274952a17d5b6c` |
+| `tokenizer.json` | 11,421,892 | `3fd169731d2cbde95e10bf356d66d5997fd885dd8dbb6fb4684da3f23b2585d8` |
+| `genai_config.json` | 1,581 | `a023918fb6dfdf680b0267bdb4ead00083a954194d8178d8fb1af7a0d9adbe63` |
+| `tokenizer_config.json` | 691 | `bd9df05957db8b747d5b6fae78d8a00cc1f1bebe46f7bf3d159c17e0aaf9a5b2` |
+| `chat_template.jinja` | 2,507 | `cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f` |
+| `LICENSE` | 11,343 | `832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e` |
+
+The supplied candidate research truncated the tokenizer-config SHA-256 by two
+hex digits. The complete value above was calculated from the 691-byte pinned
+file, whose Git blob identity matched the repository metadata
+`c5d31a5be67e936a30586f49d3dcb556d0f186c1`.
+
+The confined candidate uses fixed synthetic prompts, never user data. Successful
+turns require nonempty, ordered publications, one observed SDK `FinalResponse`
+with `Stop`, and completed cleanup; reaching a token limit, cancellation,
+timeout or exception cannot count as success. Observing the single SDK task
+does not establish native duplicate-terminal prevention. Model output stays
+inside the container; only allowlisted numbers leave it. The timeout probe
+holds a publication and uses an actual deadline; it does not prove that native
+computation was still running when cancellation occurred. Limits and CPU/RAM
+requirements are unverified, so resource exhaustion, missing natural `Stop` or
+incompatibility may produce a valid failure rather than a proof.
+
+The manual workflow defaults to the synthetic proof. To select the trained
+proof, a future dispatcher must choose `trained` and enable both `authorized`
+and `trained_authorized`. Otherwise the trained job is skipped; a skipped job
+is not proof of success. Its 180-minute job limit accommodates the per-file
+acquisition and container watchdog budgets, but a job-level timeout can still
+interrupt cleanup. The environment guard requires a declared GitHub-hosted
+Linux runner; environment variables are not authenticated provenance. This
+change does not run or dispatch either mode.
+
+For the planned one-time run, a temporary `pull_request` labeled-event trigger
+also permits only the trained job for same-repository PR #93, head branch
+`issue-28-streaming-inference`, when the event label is
+`run-trained-offline-proof`. The job rechecks these values case-sensitively
+before checkout and checks out the event's head SHA. Remove the label and this
+temporary trigger and its guards after the run. No label is created here.
+
+The PR workflow executes code from that head; the label and conditions do not
+make untrusted PR code safe. Review the head SHA and workflow before applying
+the label. The job supplies no repository secrets, has only a read-only
+`contents` token, and does not persist checkout credentials. Its connected
+preparation still has network access; only the native container is confined.
 
 ## Authorized run results
 
@@ -197,9 +270,10 @@ the adapter's required stop finish for this fixture.
 
 ## Explicit execution boundary
 
-The draft workflow is again eligible only through `workflow_dispatch`, with its
-authorization input enabled. Invalid static references or input hashes will
-fail before image construction or native execution. GitHub normally requires the
+The synthetic mode is eligible only through `workflow_dispatch` and requires
+`authorized`. The manual trained mode also requires `trained_authorized`; its
+temporary PR-label alternative is scoped above. Invalid static references or
+input hashes will fail before image construction or native execution. GitHub normally requires the
 workflow to exist on the default branch before dispatch; an unmerged draft is
 not assumed dispatchable. Each authorized run used a temporary, specifically approved pull-request label
 trigger; the trigger and labels were removed after each run. No release was

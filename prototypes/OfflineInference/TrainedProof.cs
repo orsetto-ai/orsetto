@@ -1,0 +1,278 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using Desktop;
+using Microsoft.AI.Foundry.Local;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+
+internal static class TrainedProof
+{
+    private const string ModelId = "orsetto-qwen25-05b-instruct-generic-cpu:1";
+    private static readonly TimeSpan TurnLimit = TimeSpan.FromSeconds(180);
+    private static readonly (string Name, long Size, string Digest)[] Assets =
+    [
+        ("model.onnx", 191725, "4bab94c84fbdd6f3ef6351505aa3cad6d8011e99c5886b2e3def4ddd99f74cd3"),
+        ("model.onnx.data", 320970752, "049349730cf56adaf79e2444c11eddc76ac4b114b2953c3959274952a17d5b6c"),
+        ("tokenizer.json", 11421892, "3fd169731d2cbde95e10bf356d66d5997fd885dd8dbb6fb4684da3f23b2585d8"),
+        ("genai_config.json", 1581, "a023918fb6dfdf680b0267bdb4ead00083a954194d8178d8fb1af7a0d9adbe63"),
+        ("tokenizer_config.json", 691, "bd9df05957db8b747d5b6fae78d8a00cc1f1bebe46f7bf3d159c17e0aaf9a5b2"),
+        ("chat_template.jinja", 2507, "cd8e9439f0570856fd70470bf8889ebd8b5d1107207f67a5efb46e342330527f"),
+        ("LICENSE", 11343, "832dd9e00a68dd83b3c3fb9f5588dad7dcf337a0db50f7d9483f310cd292e92e")
+    ];
+
+    internal static void ValidateAssets(string directory,
+        IReadOnlyList<(string Name, long Size, string Digest)>? assets = null)
+    {
+        assets ??= Assets;
+        Require(Directory.GetFileSystemEntries(directory).Length == assets.Count);
+        foreach (var (name, size, digest) in assets)
+        {
+            string path = Path.Combine(directory, name);
+            FileInfo file = new(path);
+            Require(file.Exists && file.LinkTarget is null && file.Length == size);
+            using FileStream stream = File.OpenRead(path);
+            Require(stream.Length == size && Convert.ToHexStringLower(SHA256.HashData(stream)) == digest);
+        }
+    }
+
+    internal static async Task RunAsync(Dictionary<string, double> result)
+    {
+        result["stage"] = 5;
+        Require(!FoundryLocalManager.IsInitialized);
+        await InitializationDiagnostics.CreateAsync(() => FoundryLocalManager.CreateAsync(new Configuration
+        {
+            AppName = "orsetto-offline-proof",
+            AppDataDir = "/state/app",
+            ModelCacheDir = "/state/models",
+            LogsDir = "/state/logs",
+            DisableNonessentialTelemetry = true,
+            UseSharedHost = false,
+            Web = null
+        }, NullLogger.Instance), result);
+        using FoundryLocalManager manager = FoundryLocalManager.Instance;
+        Require(manager.Urls is null);
+        result["stage"] = 6;
+        ICatalog catalog = await manager.GetCatalogAsync(CatalogType.Local);
+        ModelInfoBuilder metadata = new ModelInfoBuilder()
+            .SetStringProperty(ModelInfoPropertyKeys.Task, "chat-completion")
+            .SetStringProperty(ModelInfoPropertyKeys.DeviceType, "CPU")
+            .SetStringProperty(ModelInfoPropertyKeys.ExecutionProvider, "CPUExecutionProvider");
+        IModel model = await catalog.RegisterModelAsync("/model", ModelId, metadata);
+        await model.LoadAsync();
+        try
+        {
+            await RunTurns(model, result);
+        }
+        finally
+        {
+            await model.UnloadAsync();
+        }
+        result["stage"] = 11;
+        Require(await catalog.GetModelVariantAsync("orsetto-missing:1") is null);
+        result["unavailable_model"] = 1;
+        result["stage"] = 12;
+        await catalog.UnregisterModelAsync(ModelId);
+        Require(manager.Urls is null);
+    }
+
+    private static async Task RunTurns(IModel model, Dictionary<string, double> result)
+    {
+        ChatSession session = new(model);
+        TurnEvidence? evidence = null;
+        FoundryLocalStreamingBackend inference;
+        try
+        {
+            session.SetOptions(new RequestOptions
+            {
+                Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false }
+            });
+            inference = new FoundryLocalStreamingBackend(session, reason => evidence?.ObserveFinal(reason));
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
+
+        RecordingBackend backend = new(inference, () => evidence);
+        using CancellationTokenSource deadline = new();
+        bool useDeadline = false;
+        await using StreamingChatClient client = new(backend, TurnLimit, () =>
+        {
+            if (useDeadline)
+            {
+                useDeadline = false;
+                return deadline;
+            }
+            return new CancellationTokenSource(TurnLimit);
+        });
+
+        result["stage"] = 7;
+        evidence = new TurnEvidence();
+        Stopwatch clock = Stopwatch.StartNew();
+        string first = await CompleteTurn(client, evidence, [new ChatMessage(ChatRole.User, "Say hello.")], clock);
+        result["first_token_ms"] = evidence.FirstTokenMilliseconds;
+        result["completion_ms"] = clock.Elapsed.TotalMilliseconds;
+        result["updates"] = evidence.Updates;
+        result["terminal_results"] = evidence.Terminals;
+        result["peak_working_set_bytes"] = Process.GetCurrentProcess().PeakWorkingSet64;
+
+        result["stage"] = 8;
+        evidence = new TurnEvidence();
+        await CompleteTurn(client, evidence,
+        [
+            new ChatMessage(ChatRole.User, "Say hello."),
+            new ChatMessage(ChatRole.Assistant, first),
+            new ChatMessage(ChatRole.User, "Say goodbye.")
+        ], Stopwatch.StartNew());
+        Require(backend.MaximumActive == 1);
+        result["second_turn"] = 1;
+
+        result["stage"] = 9;
+        evidence = new TurnEvidence();
+        await StopTurn(client, backend, false, deadline, result);
+        result["stage"] = 10;
+        evidence = new TurnEvidence();
+        useDeadline = true;
+        await StopTurn(client, backend, true, deadline, result);
+    }
+
+    internal static async Task<string> CompleteTurn(StreamingChatClient client, TurnEvidence evidence,
+        ChatMessage[] messages, Stopwatch clock, CancellationToken cancellationToken = default)
+    {
+        StringBuilder text = new();
+        await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(messages, cancellationToken: cancellationToken))
+        {
+            evidence.ObserveUpdate(update, clock.Elapsed.TotalMilliseconds);
+            text.Append(update.Text);
+            Require(text.Length <= 65536);
+        }
+        await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        evidence.ValidateCompleted();
+        return text.ToString();
+    }
+
+    private static async Task StopTurn(StreamingChatClient client, RecordingBackend backend,
+        bool timeout, CancellationTokenSource deadline, Dictionary<string, double> result)
+    {
+        backend.Hold = true;
+        backend.Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenSource caller = new();
+        Task turn = Drain(client, caller.Token);
+        await backend.Entered.Task.WaitAsync(TurnLimit);
+        try
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "Overlap.")]))
+                throw new InvalidOperationException("Overlap accepted.");
+            throw new InvalidOperationException("Busy state missing.");
+        }
+        catch (InferenceBusyException)
+        {
+            result["busy_rejected"] = 1;
+        }
+        Stopwatch clock = Stopwatch.StartNew();
+        if (timeout) deadline.CancelAfter(TimeSpan.FromMilliseconds(50)); else caller.Cancel();
+        try
+        {
+            await turn.WaitAsync(TimeSpan.FromSeconds(10));
+            throw new InvalidOperationException("Stop not observed.");
+        }
+        catch (TimeoutException) when (timeout && turn.IsFaulted)
+        {
+            Require(turn.Exception?.InnerException is TimeoutException);
+        }
+        catch (OperationCanceledException) when (!timeout && caller.IsCancellationRequested)
+        {
+            Require(caller.IsCancellationRequested);
+        }
+        await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        Require(backend.Active == 0 && backend.MaximumActive == 1 && client.TakeFailure() is null);
+        result[timeout ? "timeout_cleanup_ms" : "cancel_cleanup_ms"] = clock.Elapsed.TotalMilliseconds;
+        backend.Hold = false;
+    }
+
+    private static async Task Drain(StreamingChatClient client, CancellationToken cancellationToken)
+    {
+        await foreach (var _ in client.GetStreamingResponseAsync(
+            [new ChatMessage(ChatRole.User, "Say hello.")], cancellationToken: cancellationToken)) { }
+    }
+
+    private static void Require(bool condition)
+    {
+        if (!condition) throw new InvalidOperationException("Proof condition failed.");
+    }
+
+    internal sealed class TurnEvidence
+    {
+        private readonly Queue<ChatResponseUpdate> published = new();
+        private readonly object gate = new();
+        private FinishReason finalReason;
+        internal int Terminals { get; private set; }
+        internal int Updates { get; private set; }
+        internal double FirstTokenMilliseconds { get; private set; }
+
+        internal void ObservePublication(ChatResponseUpdate update)
+        {
+            lock (gate) published.Enqueue(update);
+        }
+
+        internal void ObserveUpdate(ChatResponseUpdate update, double elapsed)
+        {
+            lock (gate)
+            {
+                Require(published.Count > 0 && ReferenceEquals(published.Dequeue(), update));
+                Require(!string.IsNullOrEmpty(update.Text));
+                if (Updates++ == 0) FirstTokenMilliseconds = elapsed;
+            }
+        }
+
+        internal void ObserveFinal(FinishReason reason)
+        {
+            lock (gate)
+            {
+                Terminals++;
+                finalReason = reason;
+            }
+        }
+
+        internal void ValidateCompleted()
+        {
+            lock (gate) Require(Updates > 0 && published.Count == 0 && Terminals == 1 && finalReason == FinishReason.Stop);
+        }
+    }
+
+    private sealed class RecordingBackend(IStreamingBackend inner, Func<TurnEvidence?> getEvidence) : IStreamingBackend
+    {
+        internal TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Hold;
+        internal int Active;
+        internal int MaximumActive;
+
+        public async Task RunAsync(IEnumerable<ChatMessage> messages, ChatOptions? options,
+            Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
+        {
+            int active = Interlocked.Increment(ref Active);
+            MaximumActive = Math.Max(MaximumActive, active);
+            try
+            {
+                await inner.RunAsync(messages, options, async update =>
+                {
+                    if (Hold)
+                    {
+                        Entered.TrySetResult();
+                        await Task.Delay(Timeout.Infinite, cancellationToken);
+                    }
+                    getEvidence()?.ObservePublication(update);
+                    await publish(update);
+                }, cancellationToken);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref Active);
+            }
+        }
+
+        public void Dispose() => inner.Dispose();
+    }
+}
