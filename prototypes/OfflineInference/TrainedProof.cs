@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 using Desktop;
@@ -59,16 +60,29 @@ internal static class TrainedProof
             .SetStringProperty(ModelInfoPropertyKeys.DeviceType, "CPU")
             .SetStringProperty(ModelInfoPropertyKeys.ExecutionProvider, "CPUExecutionProvider");
         await catalog.RegisterModelAsync("/model", ModelId, metadata);
-        try
+        Task turns = RunTurns(catalog, result);
+        await CompleteWithCleanupAsync(turns, () =>
         {
-            await RunTurns(catalog, result);
-            result["stage"] = 12;
-        }
-        finally
-        {
-            await catalog.UnregisterModelAsync(ModelId);
-        }
+            if (turns.IsCompletedSuccessfully) result["stage"] = 12;
+            return catalog.UnregisterModelAsync(ModelId);
+        });
         Require(manager.Urls is null);
+    }
+
+    internal static async Task CompleteWithCleanupAsync(Task operation, Func<Task> cleanup)
+    {
+        await Task.WhenAny(operation);
+        Task completion = Task.WhenAll(operation, InvokeCleanupAsync());
+        try { await completion; }
+        catch when (completion.IsFaulted)
+        {
+            AggregateException errors = completion.Exception
+                ?? throw new InvalidOperationException("Cleanup failure was unavailable.");
+            if (errors.InnerExceptions.Count == 1) ExceptionDispatchInfo.Capture(errors.InnerExceptions[0]).Throw();
+            throw errors;
+        }
+
+        async Task InvokeCleanupAsync() => await cleanup();
     }
 
     // This is a proof-only boundary, not a desktop model factory. Resolution
@@ -136,7 +150,7 @@ internal static class TrainedProof
             }
         }
 
-        try
+        async Task RunClientAsync()
         {
             result["stage"] = 11;
             const string missingName = "orsetto-missing:1";
@@ -158,10 +172,10 @@ internal static class TrainedProof
                 deadline, result,
                 value => evidence = value, () => useDeadline = true);
         }
-        finally
+        await CompleteWithCleanupAsync(RunClientAsync(), async () =>
         {
             if (loaded is not null) await loaded.UnloadAsync();
-        }
+        });
     }
 
     private static async Task ExerciseClient(StreamingChatClient client, RecordingBackend backend,

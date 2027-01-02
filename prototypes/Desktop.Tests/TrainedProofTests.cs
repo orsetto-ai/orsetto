@@ -11,6 +11,43 @@ namespace Desktop.Tests;
 public sealed class TrainedProofTests
 {
     [Fact]
+    public async Task CleanupRunsAfterFailureAndPreservesBothErrors()
+    {
+        InvalidOperationException operationFailure = new("synthetic operation");
+        IOException cleanupFailure = new("synthetic cleanup");
+        int cleanups = 0;
+        AggregateException failure = await Assert.ThrowsAsync<AggregateException>(() =>
+            TrainedProof.CompleteWithCleanupAsync(Task.FromException(operationFailure), () =>
+            {
+                cleanups++;
+                return Task.FromException(cleanupFailure);
+            }));
+
+        Assert.Equal(1, cleanups);
+        Assert.Contains(operationFailure, failure.InnerExceptions);
+        Assert.Contains(cleanupFailure, failure.InnerExceptions);
+    }
+
+    [Fact]
+    public async Task CleanupPreservesSingleFailureAndCancellation()
+    {
+        InvalidOperationException operationFailure = new("synthetic");
+        Exception failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            TrainedProof.CompleteWithCleanupAsync(Task.FromException(operationFailure), () => Task.CompletedTask));
+        Assert.Same(operationFailure, failure);
+        using CancellationTokenSource canceled = new();
+        canceled.Cancel();
+        int cleanups = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            TrainedProof.CompleteWithCleanupAsync(Task.FromCanceled(canceled.Token), () =>
+            {
+                cleanups++;
+                return Task.CompletedTask;
+            }));
+        Assert.Equal(1, cleanups);
+    }
+
+    [Fact]
     public async Task NamedClientRejectsMissingBeforeCreationOrDispatch()
     {
         List<string> lookups = [];
