@@ -67,6 +67,18 @@ not capture traffic or establish whether proxy discovery or PAC retrieval
 occurred, so they do not prove that those paths, other brokers or the SDK
 are isolated.
 
+Microsoft documents that an [AppContainer][appcontainer] without the network
+capability cannot access the network, but that general guarantee does not
+establish that Foundry Local 2.5.0 and its WinHTTP/1DS paths work inside the
+container or exclude every brokered path in this configuration. The existing
+probes are not an end-to-end SDK test. [Windows Sandbox][sandbox] can be
+configured with networking disabled, but it is a separate disposable VM rather
+than the existing desktop process; using it would require an available, enabled
+Sandbox feature and a separately verified model/runtime setup. Mapped folders
+and clipboard are additional host channels that would need to be disabled or
+explicitly controlled. No Sandbox, host feature installation, reboot or network
+setting change was performed.
+
 The backend contract requires serialized updates and a task that completes only
 after the underlying producer and per-request cleanup have finished. The wrapper
 preserves update order with bounded buffering, exposes completion or a sanitized
@@ -110,3 +122,5 @@ transitions. These tests are not evidence of native SDK behavior.
 [winhttp]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/http/http_client.cc#L98-L108
 [1ds-proxy]: https://github.com/microsoft/cpp_client_telemetry/blob/v3.10.309.1/lib/http/HttpClient_WinHttp.cpp#L1541-L1550
 [winml-ensure]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/ep_detection/winml_ep_bootstrapper.cc#L141-L170
+[appcontainer]: https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer
+[sandbox]: https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file
