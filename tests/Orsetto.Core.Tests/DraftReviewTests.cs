@@ -13,8 +13,7 @@ public sealed class DraftReviewTests
 
         var recoveredReview = DraftReview.Start(proposal);
 
-        // Temporary #39 failure-propagation probe; restore Pending before completing the issue.
-        Assert.Equal(DraftReviewDecision.Approved, recoveredReview.Decision);
+        Assert.Equal(DraftReviewDecision.Pending, recoveredReview.Decision);
         Assert.Equal("reports/weekly.md", recoveredReview.Proposal.Destination);
         Assert.Equal("First line\r\nSecond line\n", recoveredReview.Proposal.Text);
     }

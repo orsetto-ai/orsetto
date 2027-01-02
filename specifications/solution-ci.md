@@ -23,10 +23,23 @@ Ordinary check logs will report SDK, build and discovered test results; no
 private desktop input will be sent to CI. A failure will fail its job without
 `continue-on-error`, a suppression or a success-shaped fallback.
 
-## Verification
+## Verification checkpoint
 
-A temporary wrong expectation in the existing recovered-review test will
-demonstrate that real test failure propagates on all three runners. It will
-then be restored before completion. The final net change will not weaken,
-disable or replace that test. Actual run IDs and per-platform outcomes will
-be recorded after observation, not inferred from a valid YAML file.
+The controlled negative [run 53354281651](https://github.com/orsetto-ai/orsetto/actions/runs/53354281651)
+tested revision `339fcbcac9dcad71a146719925774e865c55fb77`. All three runners
+selected SDK 10.0.405, restored and built Release with zero warnings/errors.
+Each discovered both test assemblies: six core cases passed and the deliberate
+wrong recovered-review expectation failed with Expected Approved, Actual Pending.
+All 24 desktop cases passed on each runner. The test step and job failed with
+exit code 1, without cancelling the other legs.
+
+The first ARM macOS job remained queued without execution and was not counted
+as evidence. That incomplete run was cancelled before retrying the documented
+standard `macos-15-intel` label. The Intel observations above are headless tests,
+not native desktop or ARM support.
+
+The temporary expectation has been restored exactly to its prior Pending
+assertion. No test will be weakened, disabled or replaced in the final net diff.
+The restored revision will be observed on all three runners before issue #39
+is completed; a valid YAML file or locally passing suite will not substitute
+for those actual results.
