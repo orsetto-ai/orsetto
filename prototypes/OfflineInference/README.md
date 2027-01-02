@@ -113,6 +113,15 @@ Unexpected projection, dispatcher, receipt, inference or cleanup failures will
 remain fatal. Failure-only numeric observations will preserve each completed
 case and unsupported witness without turning the overall proof into success.
 
+The [six-case observation candidate](https://github.com/orsetto-ai/orsetto/actions/runs/53339155827)
+at `19744fe9ba4c8e1803cbb1eeb38e2dee17bb86b6` returned
+`{"artifact_category":1,"cleanup_failed":0,"container_category":3,"error":5,"exit_category":3,"exit_detail":2,"oom_category":1,"passed":0,"stage":34}`.
+Docker reported OOMKilled and exit 137 under the 4 GiB bound. No case artifact
+was recovered, so this result does not establish how many cases completed.
+The next investigation will check the longer run's resource and SDK lifecycle
+boundary. This operational failure will not be counted as unsupported model
+generation or complete native acceptance.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not
