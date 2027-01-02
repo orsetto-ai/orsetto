@@ -133,9 +133,15 @@ duplicates the writer's handles and terminates the child. A fresh read-only
 open with compatible sharing then matches the retained file identity and bytes,
 while new write opens and file or folder renames remain denied. It also checks
 that these restrictions remain after the fresh reader closes. This does not
-test a new picker grant, transfer a handle to a restarted desktop process, count
-independent mutations or produce a receipt. It is not integrated into the writer
-and does not change the review-only recovery behavior.
+test a new picker grant, count independent mutations or produce a receipt.
+
+A third test transfers a reduced-rights duplicate of the retained file handle
+to a new synthetic child after the writer exits. After the test supervisor closes
+its file handle, the child compares the transferred handle and a fresh reader
+against the original identity and bytes, and verifies that writes remain denied.
+The child is not a restarted desktop process, and the test does not establish a
+fresh picker grant, independent mutation counts or a receipt. These experiments
+are not integrated into the writer and do not change review-only recovery.
 
 The Windows NTFS Release tests kill a child before create (zero creates), after flush, after binding and after receipt (one create each). Only the last case retains a receipt. The parent counts successful create callbacks over a pipe and checks two reopens. Tests attempt edits and renames while the handle is held, then delete and recreate identical bytes after interruption without assuming that NTFS reused an ID. A separate matching comparison with the original file proves that a match alone does not promote an intent. Counts cover this writer, **not** independent system-wide access observation.
 

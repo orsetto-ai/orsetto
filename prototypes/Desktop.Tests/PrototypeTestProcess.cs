@@ -4,6 +4,11 @@ internal static class PrototypeTestProcess
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["handle-continuity-observer", var observerFixture])
+        {
+            HandleContinuityTests.RunObserverChild(observerFixture);
+            return;
+        }
         if (args is ["handle-continuity-read-sharing", var readSharingFixture])
         {
             HandleContinuityTests.RunReadSharingChild(readSharingFixture);
