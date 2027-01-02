@@ -110,7 +110,9 @@ internal static class TrainedProof
         RecordingBackend? backend = null;
         int creationAttempts = 0;
         using CancellationTokenSource deadline = new();
+        using CancellationTokenSource nativeDeadline = new();
         bool useDeadline = false;
+        bool useNativeDeadline = false;
 
         async Task<StreamingChatClient> CreateClient(IModel model)
         {
@@ -141,6 +143,11 @@ internal static class TrainedProof
             {
                 StreamingChatClient client = new(candidate, TurnLimit, () =>
                 {
+                    if (useNativeDeadline)
+                    {
+                        useNativeDeadline = false;
+                        return nativeDeadline;
+                    }
                     if (useDeadline)
                     {
                         useDeadline = false;
@@ -177,8 +184,8 @@ internal static class TrainedProof
             await using StreamingChatClient client = await CreateNamedClientAsync(
                 ModelId, name => catalog.GetModelVariantAsync(name), CreateClient);
             await ExerciseClient(client, backend ?? throw new InvalidOperationException("Client creation failed."),
-                deadline, result,
-                value => evidence = value, () => useDeadline = true);
+                deadline, nativeDeadline, result,
+                value => evidence = value, () => useDeadline = true, () => useNativeDeadline = true);
         }
         await CompleteWithCleanupAsync(RunClientAsync(), async () =>
         {
@@ -187,8 +194,8 @@ internal static class TrainedProof
     }
 
     private static async Task ExerciseClient(StreamingChatClient client, RecordingBackend backend,
-        CancellationTokenSource deadline, Dictionary<string, double> result,
-        Action<TurnEvidence> setEvidence, Action enableDeadline)
+        CancellationTokenSource deadline, CancellationTokenSource nativeDeadline, Dictionary<string, double> result,
+        Action<TurnEvidence> setEvidence, Action enableDeadline, Action enableNativeDeadline)
     {
         TurnEvidence evidence;
 
@@ -258,6 +265,57 @@ internal static class TrainedProof
         await CompleteTurn(client, evidence, [new ChatMessage(ChatRole.User, "Say hello.")], Stopwatch.StartNew());
         Require(backend.MaximumActive == 1);
         result["native_cancel_recovery"] = 1;
+
+        result["stage"] = 14;
+        evidence = new TurnEvidence();
+        setEvidence(evidence);
+        enableNativeDeadline();
+        result["native_timeout_cleanup_ms"] = await ExecuteDeadlineTurnAsync(client, backend, evidence, nativeDeadline);
+        result["native_timeout_won"] = 1;
+        evidence = new TurnEvidence();
+        setEvidence(evidence);
+        await CompleteTurn(client, evidence, [new ChatMessage(ChatRole.User, "Say hello.")], Stopwatch.StartNew());
+        Require(backend.Active == 0 && backend.MaximumActive == 1 && client.TakeFailure() is null);
+        result["native_timeout_recovery"] = 1;
+    }
+
+    internal static async Task<double> ExecuteDeadlineTurnAsync(StreamingChatClient client, RecordingBackend backend,
+        TurnEvidence evidence, CancellationTokenSource deadline, TimeSpan? cleanupLimit = null)
+    {
+        Require(!backend.Hold && backend.Active == 0 && client.TakeFailure() is null);
+        TimeSpan limit = cleanupLimit ?? TimeSpan.FromSeconds(10);
+        bool armed = false;
+        Stopwatch clock = Stopwatch.StartNew();
+        Task turn = ReadAsync();
+        try
+        {
+            await turn.WaitAsync(TurnLimit);
+            throw new InvalidOperationException("Deadline did not win.");
+        }
+        catch (TimeoutException) when (deadline.IsCancellationRequested && turn.IsFaulted)
+        {
+            Require(turn.Exception?.InnerException is TimeoutException);
+            await client.WhenIdleAsync().WaitAsync(limit);
+        }
+        Require(armed && clock.Elapsed < limit);
+        evidence.ValidateCanceled();
+        Require(backend.Active == 0 && backend.MaximumActive == 1 && client.TakeFailure() is null);
+        return clock.Elapsed.TotalMilliseconds;
+
+        async Task ReadAsync()
+        {
+            await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(
+                [new ChatMessage(ChatRole.User, "List fifty fictional planets, one per line.")]))
+            {
+                evidence.ObserveUpdate(update, clock.Elapsed.TotalMilliseconds);
+                if (!armed)
+                {
+                    armed = true;
+                    clock.Restart();
+                    deadline.CancelAfter(TimeSpan.FromMilliseconds(50));
+                }
+            }
+        }
     }
 
     internal static async Task<string> CompleteTurn(StreamingChatClient client, TurnEvidence evidence,
@@ -383,7 +441,7 @@ internal static class TrainedProof
         }
     }
 
-    private sealed class RecordingBackend(IStreamingBackend inner, Func<TurnEvidence?> getEvidence) : IStreamingBackend
+    internal sealed class RecordingBackend(IStreamingBackend inner, Func<TurnEvidence?> getEvidence) : IStreamingBackend
     {
         internal TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal bool Hold;

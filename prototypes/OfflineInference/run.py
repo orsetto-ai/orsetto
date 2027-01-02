@@ -39,10 +39,13 @@ RESULT_KEYS = {
     "terminal_results", "peak_working_set_bytes", "second_turn", "busy_rejected",
     "cancel_cleanup_ms", "timeout_cleanup_ms", "unavailable_model",
 }
-TRAINED_RESULT_KEYS = {"native_cancel_won", "native_cancel_cleanup_ms", "native_cancel_recovery"}
+TRAINED_RESULT_KEYS = {
+    "native_cancel_won", "native_cancel_cleanup_ms", "native_cancel_recovery",
+    "native_timeout_won", "native_timeout_cleanup_ms", "native_timeout_recovery",
+}
 SDK_ERROR_CATEGORIES = frozenset(range(9))
 MANAGED_ERROR_CATEGORIES = frozenset(range(5))
-NATIVE_FAILURE_STAGES = {0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
+NATIVE_FAILURE_STAGES = {0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}
 HOST_STAGES = {20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36, 40, 41}
 
 
@@ -285,7 +288,7 @@ def read_result(archive, offline, trained=False):
                 and result["managed_error_category"] in MANAGED_ERROR_CATEGORIES)
     if result["passed"] == 0:
         require(result.get("stage") in (NATIVE_FAILURE_STAGES if offline else {0, 1}))
-        require(result.get("stage") != 13 or trained)
+        require(result.get("stage") not in {13, 14} or trained)
         require(result.get("error") in {1, 2, 3, 4})
         names = ["passed", "stage", "error"]
         names.extend(name for name in ("sdk_error_category", "managed_error_category") if name in result)
@@ -301,6 +304,8 @@ def read_result(archive, offline, trained=False):
         if trained:
             require(result["native_cancel_won"] == 1 and result["native_cancel_recovery"] == 1)
             require(result["native_cancel_cleanup_ms"] < 10000)
+            require(result["native_timeout_won"] == 1 and result["native_timeout_recovery"] == 1)
+            require(result["native_timeout_cleanup_ms"] < 10000)
     return result
 
 

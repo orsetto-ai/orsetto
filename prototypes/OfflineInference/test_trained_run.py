@@ -165,6 +165,7 @@ class TrainedProofTests(unittest.TestCase):
             "peak_working_set_bytes": 100, "second_turn": 1, "busy_rejected": 1,
             "cancel_cleanup_ms": 2, "timeout_cleanup_ms": 60, "unavailable_model": 1,
             "native_cancel_won": 1, "native_cancel_cleanup_ms": 3, "native_cancel_recovery": 1,
+            "native_timeout_won": 1, "native_timeout_cleanup_ms": 60, "native_timeout_recovery": 1,
         }
         self.assertEqual(run.read_result(archive(result), True, trained=True), result)
         with self.assertRaises(ValueError):
@@ -178,14 +179,18 @@ class TrainedProofTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run.read_result(archive(result), True, trained=True)
         result["terminal_results"] = 1
-        for key in ("native_cancel_won", "native_cancel_recovery"):
-            result[key] = 0
-            with self.assertRaises(ValueError):
-                run.read_result(archive(result), True, trained=True)
-            result[key] = 1
-        result["native_cancel_cleanup_ms"] = 10000
-        with self.assertRaises(ValueError):
-            run.read_result(archive(result), True, trained=True)
+        for key in ("native_cancel_won", "native_cancel_recovery", "native_timeout_won", "native_timeout_recovery"):
+            for invalid in (0, 2, 0.5, True):
+                with self.subTest(key=key, invalid=invalid):
+                    changed = dict(result, **{key: invalid})
+                    with self.assertRaises(ValueError):
+                        run.read_result(archive(changed), True, trained=True)
+        for key in ("native_cancel_cleanup_ms", "native_timeout_cleanup_ms"):
+            for invalid in (-1, 10000, float("nan"), float("inf"), True, "60"):
+                with self.subTest(key=key, invalid=invalid):
+                    changed = dict(result, **{key: invalid})
+                    with self.assertRaises(ValueError):
+                        run.read_result(archive(changed), True, trained=True)
 
     def test_trained_cancellation_failure_is_sanitized(self):
         result = {"passed": 0, "stage": 13, "error": 1, "native_cancel_won": 0}
@@ -195,6 +200,16 @@ class TrainedProofTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             run.read_result(archive(result), True)
+
+    def test_trained_timeout_failure_is_sanitized_and_not_allowed_in_synthetic_mode(self):
+        result = {"passed": 0, "stage": 14, "error": 3, "native_timeout_won": 0}
+        self.assertEqual(run.read_result(archive(result), True, trained=True),
+                         {"passed": 0, "stage": 14, "error": 3})
+        self.assertEqual(run.ProofFailure(14, 3).report(),
+                         {"passed": 0, "stage": 14, "error": 3, "cleanup_failed": 0})
+        for offline in (False, True):
+            with self.assertRaises(ValueError):
+                run.read_result(archive(result), offline)
 
     def test_candidate_files_are_copied_before_inspection_and_start(self):
         identifier = "a" * 64
@@ -208,6 +223,7 @@ class TrainedProofTests(unittest.TestCase):
             "peak_working_set_bytes": 100, "second_turn": 1, "busy_rejected": 1,
             "cancel_cleanup_ms": 2, "timeout_cleanup_ms": 60, "unavailable_model": 1,
             "native_cancel_won": 1, "native_cancel_cleanup_ms": 3, "native_cancel_recovery": 1,
+            "native_timeout_won": 1, "native_timeout_cleanup_ms": 60, "native_timeout_recovery": 1,
         }
         import json
         with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=[

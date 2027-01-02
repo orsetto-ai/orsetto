@@ -115,7 +115,7 @@ turns require nonempty, ordered publications, one observed SDK `FinalResponse`
 with `Stop`, and completed cleanup; reaching a token limit, cancellation,
 timeout or exception cannot count as success. Observing the single SDK task
 does not establish native duplicate-terminal prevention. Model output stays
-inside the container; only allowlisted numbers leave it. The timeout probe
+inside the container; only allowlisted numbers leave it. The earlier timeout probe
 holds a publication and uses an actual deadline; it does not prove that native
 computation was still running when cancellation occurred. Limits and CPU/RAM
 requirements on other devices are unverified, so resource exhaustion, missing
@@ -127,6 +127,23 @@ publication. It observed a canceled SDK terminal task, zero committed turns,
 cleanup in 9.6249 ms and a successful subsequent request. Completion winning
 the race would instead fail the probe. This single Linux x64 result does not
 establish that native computation was active when cancellation was requested.
+
+The proposed stage 14 will add a separate deadline probe without holding
+publication or passing caller cancellation. It will use a fresh deadline source,
+distinct from the source disposed by the earlier held-publication turn. After the
+first delivered update it will schedule `CancelAfter(50 ms)` once, without
+resetting the timer on later updates. Completion winning the natural race will
+fail the probe; it will not retry or substitute direct cancellation.
+Success will require partial output, a canceled SDK terminal task with zero
+committed turns, no successful final response, backend idle within ten seconds
+of arming, no overlap or retained failure, and a completed subsequent request.
+The numeric result will require `native_timeout_won=1`,
+`native_timeout_cleanup_ms` below 10,000, and `native_timeout_recovery=1`;
+stage 14 failures will be sanitized and accepted only in trained mode.
+Local fake-backend tests will check these conditions without initializing
+Foundry Local. This new native probe has not been run. Even a future passing
+result will not establish interruption during active token computation, a
+general cleanup bound, desktop integration, or cross-platform support.
 
 The manual workflow defaults to the synthetic proof. To select the trained
 proof, a future dispatcher must choose `trained` and enable both `authorized`

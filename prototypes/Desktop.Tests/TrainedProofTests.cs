@@ -349,6 +349,152 @@ public sealed class TrainedProofTests
         public void Dispose() => Disposed = true;
     }
 
+    [Fact]
+    public async Task UnheldDeadlineCancelsThenAllowsACompletedRecoveryWithAFreshDeadline()
+    {
+        TrainedProof.TurnEvidence evidence = new();
+        DeadlineBackend inner = new(() => evidence, DeadlineOutcome.Canceled);
+        TrainedProof.RecordingBackend backend = new(inner, () => evidence);
+        using CancellationTokenSource deadline = new();
+        int deadlines = 0;
+        await using StreamingChatClient client = new(backend, TimeSpan.FromSeconds(5),
+            () => ++deadlines == 1 ? deadline : new CancellationTokenSource(TimeSpan.FromSeconds(5)));
+        try
+        {
+            double cleanup = await TrainedProof.ExecuteDeadlineTurnAsync(client, backend, evidence, deadline)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(inner.CancellationObserved.Task.IsCompletedSuccessfully);
+            Assert.InRange(cleanup, 0, 9999);
+            Assert.True(evidence.Updates > 0);
+            Assert.Equal(0, backend.Active);
+            Assert.Equal(1, backend.MaximumActive);
+            Assert.Null(client.TakeFailure());
+
+            evidence = new();
+            await TrainedProof.CompleteTurn(client, evidence,
+                [new ChatMessage(ChatRole.User, "synthetic recovery")], Stopwatch.StartNew());
+            Assert.Equal(2, inner.Calls);
+            Assert.Equal(2, deadlines);
+            Assert.Equal(0, backend.Active);
+            Assert.Equal(1, backend.MaximumActive);
+            Assert.Null(client.TakeFailure());
+        }
+        finally
+        {
+            inner.Release.TrySetResult();
+            await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Theory]
+    [InlineData(DeadlineOutcome.Completed)]
+    [InlineData(DeadlineOutcome.NoPartial)]
+    [InlineData(DeadlineOutcome.MissingCancellation)]
+    [InlineData(DeadlineOutcome.Committed)]
+    [InlineData(DeadlineOutcome.Final)]
+    public async Task UnheldDeadlineRejectsCompletionOrMissingNativeEvidence(DeadlineOutcome outcome)
+    {
+        TrainedProof.TurnEvidence evidence = new();
+        DeadlineBackend inner = new(() => evidence, outcome);
+        TrainedProof.RecordingBackend backend = new(inner, () => evidence);
+        using CancellationTokenSource deadline = new();
+        await using StreamingChatClient client = new(backend, TimeSpan.FromSeconds(5), () => deadline);
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                TrainedProof.ExecuteDeadlineTurnAsync(client, backend, evidence, deadline)
+                    .WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(1, inner.Calls);
+        }
+        finally
+        {
+            inner.Release.TrySetResult();
+            await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task UnheldDeadlineRejectsCleanupThatRemainsBusy()
+    {
+        TrainedProof.TurnEvidence evidence = new();
+        DeadlineBackend inner = new(() => evidence, DeadlineOutcome.HeldCleanup);
+        TrainedProof.RecordingBackend backend = new(inner, () => evidence);
+        using CancellationTokenSource deadline = new();
+        await using StreamingChatClient client = new(backend, TimeSpan.FromSeconds(5), () => deadline);
+        try
+        {
+            Task<double> turn = TrainedProof.ExecuteDeadlineTurnAsync(
+                client, backend, evidence, deadline, TimeSpan.FromMilliseconds(200));
+            await inner.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await Assert.ThrowsAsync<TimeoutException>(() => turn.WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(1, backend.Active);
+            await Assert.ThrowsAsync<InferenceBusyException>(() => TrainedProof.CompleteTurn(
+                client, new(), [new ChatMessage(ChatRole.User, "synthetic overlap")], Stopwatch.StartNew()));
+            Assert.Equal(1, inner.Calls);
+        }
+        finally
+        {
+            inner.Release.TrySetResult();
+            await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public async Task UnheldDeadlineRejectsAnUnexpectedCleanupFault()
+    {
+        TrainedProof.TurnEvidence evidence = new();
+        DeadlineBackend inner = new(() => evidence, DeadlineOutcome.Fault);
+        TrainedProof.RecordingBackend backend = new(inner, () => evidence);
+        using CancellationTokenSource deadline = new();
+        await using StreamingChatClient client = new(backend, TimeSpan.FromSeconds(5), () => deadline);
+
+        await Assert.ThrowsAsync<InferenceFailedException>(() =>
+            TrainedProof.ExecuteDeadlineTurnAsync(client, backend, evidence, deadline)
+                .WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, backend.Active);
+        Assert.IsType<InferenceFailedException>(client.TakeFailure());
+        Assert.Equal(1, inner.Calls);
+    }
+
+    public enum DeadlineOutcome { Canceled, Completed, NoPartial, MissingCancellation, Committed, Final, HeldCleanup, Fault }
+
+    private sealed class DeadlineBackend(Func<TrainedProof.TurnEvidence> getEvidence, DeadlineOutcome outcome)
+        : IStreamingBackend
+    {
+        internal readonly TaskCompletionSource CancellationObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Calls;
+
+        public async Task RunAsync(IEnumerable<ChatMessage> messages, ChatOptions? options,
+            Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
+        {
+            Calls++;
+            TrainedProof.TurnEvidence evidence = getEvidence();
+            if (Calls > 1 || outcome is DeadlineOutcome.Completed or DeadlineOutcome.NoPartial)
+            {
+                // Completion is already observed before publication; no race is needed to make it win.
+                evidence.ObserveFinal(FinishReason.Stop);
+                if (outcome != DeadlineOutcome.NoPartial)
+                    await publish(new ChatResponseUpdate(ChatRole.Assistant, "synthetic"));
+                return;
+            }
+            await publish(new ChatResponseUpdate(ChatRole.Assistant, "first"));
+            await publish(new ChatResponseUpdate(ChatRole.Assistant, "second"));
+            TaskCompletionSource canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            using CancellationTokenRegistration registration = cancellationToken.Register(() => canceled.TrySetResult());
+            if (await Task.WhenAny(canceled.Task, Release.Task) != canceled.Task) return;
+            if (outcome != DeadlineOutcome.MissingCancellation)
+                evidence.ObserveCancellation(true, outcome == DeadlineOutcome.Committed ? 1UL : 0UL);
+            if (outcome == DeadlineOutcome.Final) evidence.ObserveFinal(FinishReason.Stop);
+            CancellationObserved.TrySetResult();
+            if (outcome == DeadlineOutcome.HeldCleanup) await Release.Task;
+            if (outcome == DeadlineOutcome.Fault) throw new IOException("synthetic cleanup");
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        public void Dispose() { }
+    }
+
     private sealed class CountingBackend : IStreamingBackend
     {
         public int Calls { get; private set; }

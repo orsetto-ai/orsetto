@@ -110,6 +110,20 @@ observed SDK terminal cancellation after a delivered update without holding
 publication, no committed turn, cleanup and a successful subsequent request.
 It did not establish that native computation was active at cancellation.
 
+The proposed trained stage 14 will separately exercise a scheduled deadline
+without holding publication or supplying caller cancellation. A fresh deadline
+source will be armed once with `CancelAfter(50 ms)` after the first delivered
+update, and never reset by later updates. The proof will reject completion
+winning the race, missing partial output or native canceled-terminal evidence,
+any committed turn or successful final response, cleanup exceeding ten seconds
+from arming, overlap, and hidden backend failures. It will require a successful
+subsequent request with a fresh ordinary deadline. The trained result parser
+will require the three numeric `native_timeout_*` keys and allow sanitized stage
+14 failures only in trained mode. This extension has not been run natively;
+fake-backend tests will validate the proof logic without SDK initialization.
+It will not establish active-compute interruption or change the desktop adapter,
+runtime, isolation, model pins, or workflow.
+
 For the pinned generator path, source inspection identifies a limitation:
 the [request cancellation bridge](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/api/request_admission.cc)
 sets the request cancellation state; the embedded backend does not register a
