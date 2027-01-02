@@ -54,9 +54,11 @@ contains `libfoundry_local.so` with a `DT_NEEDED` entry for `libatomic.so.1`.
 The pinned Linux x64 runtime image does not contain a `libatomic` file, while
 the pinned SDK image contains `libatomic.so.1.2.0`. The proof image will copy
 that file from the SDK stage. Static inspection found matching x86-64 architecture
-and a `libc.so.6` dependency present in the runtime image. Symbol-version
-compatibility, image construction and native loading remain unverified; the
-diagnostic does not establish that `libatomic` caused the failure.
+and a `libc.so.6` dependency present in the runtime image. The seven versioned
+libc symbols required by that `libatomic` file are present in the pinned runtime
+libc. Foundry's library declares no version requirements attributed to libatomic.
+Other dependencies, loader behavior, image construction and native loading remain
+unverified; the diagnostic does not establish that `libatomic` caused the failure.
 
 ## Disclosed natural-EOS variant
 
