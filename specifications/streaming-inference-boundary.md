@@ -101,6 +101,9 @@ passed this path for the pinned model and an invented missing name on Linux x64.
 A [subsequent run](https://github.com/orsetto-ai/orsetto/actions/runs/53308860608)
 also verified the SDK's cached flag and expected registered directory before
 loading. This is not a desktop factory or a test of an SDK-downloaded user cache.
+The [refactored guard](https://github.com/orsetto-ai/orsetto/actions/runs/53310131693)
+also passed with the registered model in the confined Linux x64 proof. Synthetic
+tests reject an uncached model and an unexpected path.
 
 A [later trained run](https://github.com/orsetto-ai/orsetto/actions/runs/53307057335)
 observed SDK terminal cancellation after a delivered update without holding

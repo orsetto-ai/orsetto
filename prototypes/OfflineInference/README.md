@@ -78,6 +78,12 @@ synthetic tests. Local registration references the supplied directory; it is not
 proof of an SDK-downloaded cache or compatibility with a user's cache or desktop
 dispatch.
 
+The [refactored cache-guard run](https://github.com/orsetto-ai/orsetto/actions/runs/53310131693)
+passed with the same registered model on Linux x64. Its synthetic tests separately
+reject an uncached model before requesting its path and reject a different path.
+This run does not establish active native-computation interruption or public-cache
+compatibility.
+
 The connected preparation process will fetch exactly these public files with
 no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:
 ordinary files to the exact pinned Hugging Face resolve-cache path, LFS files
