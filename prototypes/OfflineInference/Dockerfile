@@ -8,6 +8,8 @@ RUN dotnet restore OfflineInference/OfflineInference.csproj --configfile Offline
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0.16-noble@sha256:5248d1fe87c7a74753b99db96a1509850cd22329285e614a2b58a21956ab785d
 WORKDIR /app
+# Foundry's Linux native library needs libatomic, which the runtime image omits.
+COPY --from=build /usr/lib/x86_64-linux-gnu/libatomic.so.1.2.0 /usr/lib/x86_64-linux-gnu/libatomic.so.1
 COPY --from=build /out/ /app/
 COPY model/ /model/
 RUN mkdir /state && chown 1654:1654 /state && chmod 0700 /state
