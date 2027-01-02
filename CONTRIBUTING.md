@@ -27,6 +27,9 @@ git diff --cached --check
 The checker reads working copies of tracked files, including newly staged paths. It checks contributor metadata, issue forms, the pull request template, logo assets and local file links in public Markdown. It does not fetch remote URLs. Preview changed Markdown and forms, and check changed external links manually.
 
 For changes to the disposable desktop prototype, also run `dotnet test --configuration Release` from `prototypes/Desktop.Tests` with an SDK that supports .NET 10. Run desktop checks separately and record the platforms and accessibility tools actually exercised.
+The repeatable fake-client lane and separately authorized native-evaluation
+boundary are documented in
+[model evaluation lanes](specifications/model-evaluation-lanes.md).
 
 The bounded structural foundation has separate
 [solution build commands](specifications/foundation-solution.md). It requires
