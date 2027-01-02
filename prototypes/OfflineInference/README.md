@@ -101,6 +101,18 @@ investigation will check whether the synthetic proposal instructions invite
 repair or substitution instead of preserving the requested input. No proposal
 values were exported, and no complete native-agent acceptance is claimed.
 
+The [clarified negative-proposal run](https://github.com/orsetto-ai/orsetto/actions/runs/53335051580)
+at `554cefb45ad7959f62555da883b77658753cccdf` returned the same
+case-2/name-witness failure. The valid native case passed again, but this model
+still substituted the offered name in the negative probe. That native witness
+will be recorded as unsupported rather than coerced or counted as passed.
+The next observation run will attempt the remaining cases only after checking
+actual dispatch, counts, receipts and inference idleness for each unsupported
+model-witness case. The shared client will be disposed during final cleanup.
+Unexpected projection, dispatcher, receipt, inference or cleanup failures will
+remain fatal. Failure-only numeric observations will preserve each completed
+case and unsupported witness without turning the overall proof into success.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not

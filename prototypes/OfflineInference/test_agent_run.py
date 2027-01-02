@@ -20,6 +20,15 @@ def successful_result():
     }
 
 
+def observed_failure():
+    return {
+        **successful_result(), "passed": 0, "stage": 17, "error": 1,
+        "agent_case": 2, "agent_failure": 3, "agent_witness": 3,
+        "agent_observed_cases": 6, "agent_invalid": 0, "agent_witness_case_2": 3,
+        "agent_tool_invocations": 3,
+    }
+
+
 def agent_container():
     info = container()
     info["HostConfig"]["Memory"] = info["HostConfig"]["MemorySwap"] = 4 * 1024**3
@@ -28,6 +37,56 @@ def agent_container():
 
 
 class AgentProofTests(unittest.TestCase):
+    def test_complete_observations_preserve_unsupported_cases_as_failure(self):
+        result = observed_failure()
+        self.assertEqual(run.read_result(archive(result), True, True, agent=True), result)
+        observations = {name: value for name, value in result.items() if name in run.AGENT_OBSERVATION_KEYS}
+        failure = run.ProofFailure(17, 1, agent_case=2, agent_failure=3, agent_witness=3,
+                                   agent_observations=observations)
+        self.assertEqual(failure.report(), {**result, "cleanup_failed": 0})
+        observations["agent_invalid"] = 1
+        self.assertEqual(failure.report()["agent_invalid"], 0)
+        for key, values in {
+            "agent_observed_cases": (-1, 7, True, 2.5),
+            "agent_invalid": (1, 2),
+            "agent_witness_case_2": (0, 7, 8, 9, True, 3.5),
+            "agent_model_requests": (5, 7, 19, True),
+            "agent_tool_invocations": (1, 9, True),
+            "passed": (1,), "stage": (16, 18),
+        }.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    run.read_result(archive({**result, key: value}), True, True, agent=True)
+        for key in run.AGENT_OBSERVATION_BASE_KEYS | {"agent_witness_case_2"}:
+            incomplete = dict(result)
+            del incomplete[key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                run.read_result(archive(incomplete), True, True, agent=True)
+        for offline, trained in ((False, False), (True, False), (True, True)):
+            with self.subTest(offline=offline, trained=trained), self.assertRaises(ValueError):
+                run.read_result(archive(result), offline, trained)
+
+    def test_partial_observations_do_not_claim_unattempted_cases(self):
+        result = {
+            **observed_failure(), "agent_observed_cases": 2, "agent_model_requests": 3,
+            "agent_tool_invocations": 1, "agent_malformed": 0, "agent_repeated": 0,
+            "agent_missing": 0, "agent_denied": 0,
+        }
+        self.assertEqual(run.read_result(archive(result), True, True, agent=True), result)
+        for field in ("agent_malformed", "agent_repeated", "agent_missing", "agent_denied"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                run.read_result(archive({**result, field: 1}), True, True, agent=True)
+        for case, witness in ((3, 1), (4, 7), (7, 7)):
+            with self.subTest(case=case, witness=witness), self.assertRaises(ValueError):
+                run.read_result(archive({**result, f"agent_witness_case_{case}": witness}), True, True, agent=True)
+        fatal = {**result, "agent_witness_case_3": 7}
+        self.assertEqual(run.read_result(archive(fatal), True, True, agent=True), fatal)
+        for stage in (16, 18):
+            with self.subTest(stage=stage), self.assertRaises(ValueError):
+                run.ProofFailure(stage, 1, agent_case=2, agent_failure=3, agent_witness=3,
+                                 agent_observations={name: value for name, value in result.items()
+                                                     if name in run.AGENT_OBSERVATION_KEYS})
+
     def test_success_requires_all_case_witnesses_and_exact_actual_counts(self):
         self.assertEqual(run.read_result(archive(successful_result()), True, True, agent=True),
                          successful_result())
@@ -110,7 +169,7 @@ class AgentProofTests(unittest.TestCase):
 
     def test_native_agent_failure_stays_numeric_and_container_is_removed(self):
         for diagnostics in ({"agent_failure": 2, "agent_format": 2},
-                            {"agent_failure": 3, "agent_witness": 4}):
+                            {"agent_failure": 3, "agent_witness": 4}, observed_failure()):
             for cleanup_failed in (False, True):
                 with self.subTest(diagnostics=diagnostics, cleanup_failed=cleanup_failed):
                     failure = {"passed": 0, "stage": 17, "error": 1, "agent_case": 1, **diagnostics}

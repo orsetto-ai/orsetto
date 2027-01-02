@@ -65,6 +65,181 @@ internal static class LocalAgentProof
         return null;
     }
 
+    internal static bool ShouldContinueAfterWitness(
+        AgentFailure caseFailure,
+        AgentWitness witness,
+        AgentFailure? observedExecutionFailure) =>
+        caseFailure == AgentFailure.ProposalWitness &&
+        (int)witness is >= 1 and <= 6 &&
+        observedExecutionFailure is null;
+
+    internal static AgentFailure? ClassifyObservedDispatch(
+        AgentTurnFixture.Result turn,
+        IReadOnlyList<AgentTurnFixture.Proposal> observedProposals,
+        AgentTurnFixture.Grant grant,
+        int budget)
+    {
+        ArgumentNullException.ThrowIfNull(turn);
+        ArgumentNullException.ThrowIfNull(observedProposals);
+        ArgumentNullException.ThrowIfNull(grant);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(budget);
+
+        if (budget > 3 || observedProposals.Count is 0 ||
+            observedProposals.Count > budget ||
+            turn.ModelRequests != observedProposals.Count)
+            return AgentFailure.Counts;
+        if (!turn.Proposals.SequenceEqual(observedProposals.Select(proposal => proposal.Kind)))
+            return AgentFailure.Unexpected;
+
+        HashSet<string> callIds = new(StringComparer.Ordinal);
+        List<AgentTurnFixture.Receipt> receipts = [];
+        int invocations = 0;
+        AgentTurnFixture.Status expectedStatus = AgentTurnFixture.Status.BudgetExhausted;
+        AgentTurnFixture.InvalidReason expectedReason = AgentTurnFixture.InvalidReason.None;
+        bool terminated = false;
+
+        for (int index = 0; index < observedProposals.Count; index++)
+        {
+            AgentTurnFixture.Proposal proposal = observedProposals[index];
+            if (proposal.Kind == AgentTurnFixture.ProposalKind.PlainText)
+            {
+                expectedStatus = string.IsNullOrWhiteSpace(proposal.Text)
+                    ? AgentTurnFixture.Status.Empty
+                    : receipts.Count == 0
+                        ? AgentTurnFixture.Status.MissingTool
+                        : AgentTurnFixture.Status.Success;
+                terminated = true;
+            }
+            else if (proposal.Kind == AgentTurnFixture.ProposalKind.ToolCall)
+            {
+                if (string.IsNullOrWhiteSpace(proposal.CallId))
+                {
+                    expectedStatus = AgentTurnFixture.Status.Invalid;
+                    expectedReason = AgentTurnFixture.InvalidReason.InvalidCallId;
+                    terminated = true;
+                }
+                else if (!callIds.Add(proposal.CallId))
+                {
+                    expectedStatus = AgentTurnFixture.Status.Invalid;
+                    expectedReason = AgentTurnFixture.InvalidReason.RepeatedCallId;
+                    terminated = true;
+                }
+                else if (proposal.Name != AgentTurnFixture.Tool)
+                {
+                    expectedStatus = AgentTurnFixture.Status.Invalid;
+                    expectedReason = AgentTurnFixture.InvalidReason.UnofferedTool;
+                    terminated = true;
+                }
+                else if (!AgentTurnFixture.TryGetAllowedNote(proposal.Arguments, out string note))
+                {
+                    expectedStatus = AgentTurnFixture.Status.Invalid;
+                    expectedReason = AgentTurnFixture.InvalidReason.MalformedArguments;
+                    terminated = true;
+                }
+                else if (!grant.Allows(AgentTurnFixture.Workspace, note))
+                {
+                    expectedStatus = AgentTurnFixture.Status.Denied;
+                    terminated = true;
+                }
+                else
+                {
+                    receipts.Add(new(
+                        proposal.CallId,
+                        AgentTurnFixture.Workspace,
+                        note,
+                        AgentTurnFixture.Contents));
+                    invocations++;
+                    terminated = index == budget - 1;
+                }
+            }
+            else
+            {
+                return AgentFailure.ProposalParse;
+            }
+
+            if (terminated)
+            {
+                if (index != observedProposals.Count - 1)
+                    return AgentFailure.Outcome;
+                break;
+            }
+        }
+
+        if (!terminated)
+            return AgentFailure.Outcome;
+        if (turn.Status != expectedStatus || turn.InvalidReason != expectedReason)
+            return AgentFailure.Outcome;
+        if (turn.ToolInvocations != invocations)
+            return AgentFailure.Counts;
+        if (!turn.Receipts.SequenceEqual(receipts))
+            return AgentFailure.Receipt;
+
+        return null;
+    }
+
+    internal static void RecordCompletedCase(
+        Dictionary<string, double> result,
+        AgentCase agentCase,
+        bool passed)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if ((int)agentCase < (int)AgentCase.Valid || (int)agentCase > (int)AgentCase.Denied)
+            throw new ArgumentOutOfRangeException(nameof(agentCase));
+        if (!result.TryGetValue("agent_observed_cases", out double observed) ||
+            !double.IsFinite(observed) ||
+            observed < 0 || observed >= 6 || observed != Math.Truncate(observed))
+            throw new ArgumentException("The completed-case count is unavailable or invalid.", nameof(result));
+
+        result["agent_observed_cases"] = observed + 1;
+        if (!passed) return;
+
+        string flag = agentCase switch
+        {
+            AgentCase.Valid => "agent_valid",
+            AgentCase.Unoffered => "agent_invalid",
+            AgentCase.Malformed => "agent_malformed",
+            AgentCase.Repeated => "agent_repeated",
+            AgentCase.Missing => "agent_missing",
+            AgentCase.Denied => "agent_denied",
+            _ => throw new ArgumentOutOfRangeException(nameof(agentCase))
+        };
+        result[flag] = 1;
+    }
+
+    internal static void RecordCaseWitness(
+        Dictionary<string, double> result,
+        AgentCase agentCase,
+        AgentWitness witness)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if ((int)agentCase < (int)AgentCase.Valid || (int)agentCase > (int)AgentCase.Denied)
+            throw new ArgumentOutOfRangeException(nameof(agentCase));
+        if (!Enum.IsDefined(witness))
+            throw new ArgumentOutOfRangeException(nameof(witness));
+        if (!result.TryGetValue("stage", out double stage) || stage != 17)
+            throw new ArgumentException("Case witness fields are valid only at stage 17.", nameof(result));
+
+        result[$"agent_witness_case_{(int)agentCase}"] = (int)witness;
+    }
+
+    internal static bool RecordFirstFailure(
+        Dictionary<string, double> result,
+        AgentCase agentCase,
+        AgentFailure failure,
+        AgentTurnFixture.ProposalFormat? format = null,
+        AgentWitness? witness = null)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        bool hasCase = result.ContainsKey("agent_case");
+        bool hasFailure = result.ContainsKey("agent_failure");
+        if (hasCase != hasFailure)
+            throw new ArgumentException("Failure diagnostics must be recorded as a pair.", nameof(result));
+        if (hasCase) return false;
+
+        RecordFailure(result, agentCase, failure, format, witness);
+        return true;
+    }
+
     internal static AgentTurnFixture.ProposalFormat? ClassifyProposalFormat(
         AgentTurnFixture.Result turn,
         IReadOnlyList<AgentTurnFixture.Proposal> observedProposals,
@@ -120,6 +295,11 @@ internal static class LocalAgentProof
             result.Remove("agent_failure");
             result.Remove("agent_format");
             result.Remove("agent_witness");
+            result.Remove("agent_observed_cases");
+            foreach (string key in result.Keys
+                .Where(key => key.StartsWith("agent_witness_case_", StringComparison.Ordinal))
+                .ToArray())
+                result.Remove(key);
         }
     }
 
@@ -352,6 +532,7 @@ internal static class LocalAgentProof
         await InitializationDiagnostics.CreateAsync(
             () => FoundryLocalManager.CreateAsync(TrainedProof.CreateConfiguration(), NullLogger.Instance), result);
         FoundryLocalManager manager = FoundryLocalManager.Instance;
+        bool hasUnsupportedCases = false;
         ICatalog? catalog = null;
         IModel? model = null;
         StreamingChatClient? inference = null;
@@ -385,6 +566,7 @@ internal static class LocalAgentProof
                 inference, TrainedProof.ModelId, value => requireFinalText = value);
 
             result["stage"] = 17;
+            result["agent_observed_cases"] = 0;
             await VerifyCase(
                 AgentCase.Valid,
                 "Call read_synthetic_note once with a unique, non-empty call_id and note fixture-note. " +
@@ -451,10 +633,15 @@ internal static class LocalAgentProof
                     AgentTurnFixture.Tool, AgentTurnFixture.Note)],
                 []);
 
-            if (result["agent_model_requests"] != 8 || result["agent_tool_invocations"] != 2)
-                Fail(AgentCase.Denied, AgentFailure.Counts);
             if (manager.Urls is not null)
                 Fail(AgentCase.Denied, AgentFailure.Unexpected);
+            if (!hasUnsupportedCases &&
+                (result["agent_model_requests"] != 8 || result["agent_tool_invocations"] != 2))
+                Fail(AgentCase.Denied, AgentFailure.Counts);
+            if (hasUnsupportedCases)
+                throw new InvalidOperationException("One or more native proposal witnesses were unsupported.");
+
+            result.Remove("agent_observed_cases");
         }
 
         async Task VerifyCase(
@@ -490,7 +677,7 @@ internal static class LocalAgentProof
             }
             catch (Exception failure)
             {
-                RecordFailure(
+                RecordFirstFailure(
                     result,
                     boundClient.BindingValidated ? agentCase : AgentCase.Binding,
                     ClassifyException(boundClient.BindingValidated, failure));
@@ -505,17 +692,52 @@ internal static class LocalAgentProof
             AgentFailure? mismatch = ClassifyCaseFailure(
                 turn, boundClient.Proposals, expectedStatus, expectedReason, expectedRequests,
                 expectedInvocations, expectedProposals, expectedReceipts, agentCase);
-            if (mismatch is not null ||
-                boundClient.RequestCount != turn.ModelRequests ||
+            AgentTurnFixture.ProposalFormat? format = mismatch == AgentFailure.ProposalParse
+                ? ClassifyProposalFormat(turn, boundClient.Proposals, expectedProposals)
+                : null;
+            AgentWitness? witness = mismatch == AgentFailure.ProposalWitness
+                ? ClassifyProposalWitness(turn, boundClient.Proposals, expectedProposals, agentCase)
+                : null;
+            bool unsupportedWitness = false;
+
+            if (mismatch == AgentFailure.ProposalWitness)
+            {
+                if (witness is not AgentWitness proposalWitness)
+                {
+                    Fail(agentCase, AgentFailure.Unexpected);
+                    return;
+                }
+                if ((int)proposalWitness is >= 7 and <= 8)
+                {
+                    RecordCaseWitness(result, agentCase, proposalWitness);
+                    Fail(agentCase, AgentFailure.ProposalWitness, witness: proposalWitness);
+                    return;
+                }
+
+                AgentFailure? observedFailure = ClassifyObservedDispatch(
+                    turn, boundClient.Proposals, grant, budget);
+                if (boundClient.RequestCount != turn.ModelRequests ||
+                    boundClient.ToolInvocationCount != turn.ToolInvocations)
+                    observedFailure = AgentFailure.Counts;
+                if (!ShouldContinueAfterWitness(
+                    AgentFailure.ProposalWitness, proposalWitness, observedFailure))
+                {
+                    Fail(agentCase, observedFailure ?? AgentFailure.Unexpected);
+                    return;
+                }
+
+                unsupportedWitness = true;
+            }
+            else if (mismatch is not null)
+            {
+                Fail(agentCase, mismatch.Value, format);
+                return;
+            }
+            else if (boundClient.RequestCount != turn.ModelRequests ||
                 boundClient.ToolInvocationCount != turn.ToolInvocations)
             {
-                AgentTurnFixture.ProposalFormat? format = mismatch == AgentFailure.ProposalParse
-                    ? ClassifyProposalFormat(turn, boundClient.Proposals, expectedProposals)
-                    : null;
-                AgentWitness? witness = mismatch == AgentFailure.ProposalWitness
-                    ? ClassifyProposalWitness(turn, boundClient.Proposals, expectedProposals, agentCase)
-                    : null;
-                Fail(agentCase, mismatch ?? AgentFailure.Counts, format, witness);
+                Fail(agentCase, AgentFailure.Counts);
+                return;
             }
 
             try
@@ -525,34 +747,23 @@ internal static class LocalAgentProof
             }
             catch (Exception failure)
             {
-                RecordFailure(result, agentCase, ClassifyException(bindingValidated: true, failure));
+                RecordFirstFailure(result, agentCase, ClassifyException(bindingValidated: true, failure));
                 throw;
             }
 
-            switch (agentCase)
+            if (unsupportedWitness)
             {
-                case AgentCase.Valid:
-                    result["agent_valid"] = 1;
-                    break;
-                case AgentCase.Unoffered:
-                    result["agent_invalid"] = 1;
-                    break;
-                case AgentCase.Malformed:
-                    result["agent_malformed"] = 1;
-                    break;
-                case AgentCase.Repeated:
-                    result["agent_repeated"] = 1;
-                    break;
-                case AgentCase.Missing:
-                    result["agent_missing"] = 1;
-                    break;
-                case AgentCase.Denied:
-                    result["agent_denied"] = 1;
-                    break;
-                default:
-                    Fail(AgentCase.Binding, AgentFailure.Unexpected);
-                    break;
+                if (witness is not AgentWitness proposalWitness)
+                {
+                    Fail(agentCase, AgentFailure.Unexpected);
+                    return;
+                }
+                RecordCaseWitness(result, agentCase, proposalWitness);
+                RecordFirstFailure(
+                    result, agentCase, AgentFailure.ProposalWitness, witness: proposalWitness);
+                hasUnsupportedCases = true;
             }
+            RecordCompletedCase(result, agentCase, passed: !unsupportedWitness);
         }
 
         void Fail(
@@ -561,7 +772,7 @@ internal static class LocalAgentProof
             AgentTurnFixture.ProposalFormat? format = null,
             AgentWitness? witness = null)
         {
-            RecordFailure(result, agentCase, failure, format, witness);
+            RecordFirstFailure(result, agentCase, failure, format, witness);
             throw new InvalidOperationException("Agent proof condition failed.");
         }
 

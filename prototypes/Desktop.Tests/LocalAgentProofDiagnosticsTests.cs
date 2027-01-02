@@ -424,6 +424,179 @@ public sealed class LocalAgentProofDiagnosticsTests
             LocalAgentProof.ClassifyProposalWitness(turn, observed, expected, agentCase));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void OnlyObservedModelWitnessMismatchesAreContinuable(int witnessNumber)
+    {
+        bool canContinue = LocalAgentProof.ShouldContinueAfterWitness(
+            LocalAgentProof.AgentFailure.ProposalWitness,
+            (LocalAgentProof.AgentWitness)witnessNumber,
+            observedExecutionFailure: null);
+
+        Assert.True(canContinue);
+    }
+
+    [Theory]
+    [InlineData(7)]
+    [InlineData(8)]
+    public void ProjectionAndUnexpectedWitnessesAreFatal(int witnessNumber)
+    {
+        bool canContinue = LocalAgentProof.ShouldContinueAfterWitness(
+            LocalAgentProof.AgentFailure.ProposalWitness,
+            (LocalAgentProof.AgentWitness)witnessNumber,
+            observedExecutionFailure: null);
+
+        Assert.False(canContinue);
+    }
+
+    [Theory]
+    [InlineData((int)LocalAgentProof.AgentFailure.Counts)]
+    [InlineData((int)LocalAgentProof.AgentFailure.Receipt)]
+    [InlineData((int)LocalAgentProof.AgentFailure.Outcome)]
+    [InlineData((int)LocalAgentProof.AgentFailure.Inference)]
+    [InlineData((int)LocalAgentProof.AgentFailure.Unexpected)]
+    public void ExecutionOrDispatchFailureMakesWitnessFatal(int failureNumber)
+    {
+        bool canContinue = LocalAgentProof.ShouldContinueAfterWitness(
+            LocalAgentProof.AgentFailure.ProposalWitness,
+            LocalAgentProof.AgentWitness.NameMismatch,
+            (LocalAgentProof.AgentFailure)failureNumber);
+
+        Assert.False(canContinue);
+    }
+
+    [Fact]
+    public void ObservedDispatchRequiresAReceiptBoundToTheActualCallId()
+    {
+        const string providerCallId = "observed-provider-call-52";
+        AgentTurnFixture.Proposal call = ValidProposal() with { CallId = providerCallId };
+        AgentTurnFixture.Proposal finalText = new(
+            AgentTurnFixture.ProposalKind.PlainText, "Verified result.", null, null, null);
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Success,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.ToolCall, AgentTurnFixture.ProposalKind.PlainText],
+            2,
+            1,
+            [ValidReceipt(providerCallId)]);
+
+        Assert.Null(LocalAgentProof.ClassifyObservedDispatch(
+            turn,
+            [call, finalText],
+            new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
+            budget: 2));
+
+        AgentTurnFixture.Result missingReceipt = turn with { Receipts = [] };
+        Assert.Equal(
+            LocalAgentProof.AgentFailure.Receipt,
+            LocalAgentProof.ClassifyObservedDispatch(
+                missingReceipt,
+                [call, finalText],
+                new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
+                budget: 2));
+    }
+
+    [Fact]
+    public void ObservedDispatchRejectsInconsistentRequestAndInvocationCounters()
+    {
+        AgentTurnFixture.Proposal call = ValidProposal();
+        AgentTurnFixture.Result wrongRequestCount = Turn(
+            AgentTurnFixture.Status.BudgetExhausted,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.ToolCall],
+            2,
+            1,
+            [ValidReceipt()]);
+        AgentTurnFixture.Result wrongInvocationCount = wrongRequestCount with
+        {
+            ModelRequests = 1,
+            ToolInvocations = 0
+        };
+
+        Assert.Equal(
+            LocalAgentProof.AgentFailure.Counts,
+            LocalAgentProof.ClassifyObservedDispatch(
+                wrongRequestCount,
+                [call],
+                new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
+                budget: 1));
+        Assert.Equal(
+            LocalAgentProof.AgentFailure.Counts,
+            LocalAgentProof.ClassifyObservedDispatch(
+                wrongInvocationCount,
+                [call],
+                new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
+                budget: 1));
+    }
+
+    [Fact]
+    public void CompletedObservationNeverMarksUnsupportedCaseAsPassed()
+    {
+        Dictionary<string, double> result = new()
+        {
+            ["agent_observed_cases"] = 0,
+            ["agent_valid"] = 0,
+            ["agent_invalid"] = 0,
+            ["agent_malformed"] = 0,
+            ["agent_repeated"] = 0,
+            ["agent_missing"] = 0,
+            ["agent_denied"] = 0
+        };
+
+        LocalAgentProof.RecordCompletedCase(result, LocalAgentProof.AgentCase.Valid, passed: true);
+        LocalAgentProof.RecordCompletedCase(result, LocalAgentProof.AgentCase.Unoffered, passed: false);
+
+        Assert.Equal(2, result["agent_observed_cases"]);
+        Assert.Equal(1, result["agent_valid"]);
+        Assert.Equal(0, result["agent_invalid"]);
+        Assert.Equal(0, result["agent_malformed"]);
+        Assert.Equal(0, result["agent_repeated"]);
+        Assert.Equal(0, result["agent_missing"]);
+        Assert.Equal(0, result["agent_denied"]);
+    }
+
+    [Fact]
+    public void FirstFailureDiagnosticIsPreservedWhilePerCaseWitnessesAccumulate()
+    {
+        Dictionary<string, double> result = new() { ["stage"] = 17 };
+
+        Assert.True(LocalAgentProof.RecordFirstFailure(
+            result,
+            LocalAgentProof.AgentCase.Unoffered,
+            LocalAgentProof.AgentFailure.ProposalWitness,
+            witness: LocalAgentProof.AgentWitness.NameMismatch));
+        LocalAgentProof.RecordCaseWitness(
+            result,
+            LocalAgentProof.AgentCase.Unoffered,
+            LocalAgentProof.AgentWitness.NameMismatch);
+
+        Assert.False(LocalAgentProof.RecordFirstFailure(
+            result,
+            LocalAgentProof.AgentCase.Denied,
+            LocalAgentProof.AgentFailure.Counts));
+        LocalAgentProof.RecordCaseWitness(
+            result,
+            LocalAgentProof.AgentCase.Denied,
+            LocalAgentProof.AgentWitness.ExpectedCallMissingOrText);
+
+        Assert.Equal((int)LocalAgentProof.AgentCase.Unoffered, result["agent_case"]);
+        Assert.Equal((int)LocalAgentProof.AgentFailure.ProposalWitness, result["agent_failure"]);
+        Assert.Equal(
+            (int)LocalAgentProof.AgentWitness.NameMismatch,
+            result["agent_witness"]);
+        Assert.Equal(
+            (int)LocalAgentProof.AgentWitness.NameMismatch,
+            result["agent_witness_case_2"]);
+        Assert.Equal(
+            (int)LocalAgentProof.AgentWitness.ExpectedCallMissingOrText,
+            result["agent_witness_case_6"]);
+    }
+
     private static (
         AgentTurnFixture.Result Turn,
         AgentTurnFixture.Proposal[] Observed,
@@ -773,7 +946,9 @@ public sealed class LocalAgentProofDiagnosticsTests
             ["stage"] = 17,
             ["agent_case"] = (int)LocalAgentProof.AgentCase.Repeated,
             ["agent_failure"] = (int)LocalAgentProof.AgentFailure.ProposalWitness,
-            ["agent_witness"] = (int)LocalAgentProof.AgentWitness.RepeatedCallIdMismatch
+            ["agent_witness"] = (int)LocalAgentProof.AgentWitness.RepeatedCallIdMismatch,
+            ["agent_witness_case_2"] = (int)LocalAgentProof.AgentWitness.NameMismatch,
+            ["agent_observed_cases"] = 6
         };
         InvalidOperationException operationFailure = new("synthetic operation");
         IOException cleanupFailure = new("synthetic cleanup");
@@ -793,6 +968,8 @@ public sealed class LocalAgentProofDiagnosticsTests
         Assert.Equal(
             (int)LocalAgentProof.AgentWitness.RepeatedCallIdMismatch,
             result["agent_witness"]);
+        Assert.Equal((int)LocalAgentProof.AgentWitness.NameMismatch, result["agent_witness_case_2"]);
+        Assert.Equal(6, result["agent_observed_cases"]);
         Assert.DoesNotContain("agent_format", result.Keys);
         Assert.Contains(operationFailure, failure.InnerExceptions);
         Assert.Contains(cleanupFailure, failure.InnerExceptions);
@@ -806,7 +983,9 @@ public sealed class LocalAgentProofDiagnosticsTests
             ["stage"] = 17,
             ["agent_case"] = (int)LocalAgentProof.AgentCase.Valid,
             ["agent_failure"] = (int)LocalAgentProof.AgentFailure.ProposalWitness,
-            ["agent_witness"] = (int)LocalAgentProof.AgentWitness.Other
+            ["agent_witness"] = (int)LocalAgentProof.AgentWitness.Other,
+            ["agent_witness_case_2"] = (int)LocalAgentProof.AgentWitness.NameMismatch,
+            ["agent_observed_cases"] = 1
         };
         IOException cleanupFailure = new("synthetic cleanup");
 
@@ -825,6 +1004,8 @@ public sealed class LocalAgentProofDiagnosticsTests
         Assert.DoesNotContain("agent_failure", result.Keys);
         Assert.DoesNotContain("agent_format", result.Keys);
         Assert.DoesNotContain("agent_witness", result.Keys);
+        Assert.DoesNotContain("agent_witness_case_2", result.Keys);
+        Assert.DoesNotContain("agent_observed_cases", result.Keys);
     }
 
     private static AgentTurnFixture.Proposal ValidProposal() =>
