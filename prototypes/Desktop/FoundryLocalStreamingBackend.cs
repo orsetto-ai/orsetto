@@ -5,17 +5,38 @@ namespace Desktop;
 
 internal readonly record struct FoundryMessageInput(MessageRole Role, string Text);
 
+// The SDK boundary is replaceable in tests without constructing native handles.
+// RunAsync must not return or throw until its producer and response cleanup stop.
+internal interface IFoundryStreamingSession : IDisposable
+{
+    ulong TurnCount { get; }
+    void SetStreaming();
+    void UndoTurns(ulong count);
+    Task<FinishReason> RunAsync(IReadOnlyList<FoundryMessageInput> messages,
+        Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken);
+}
+
 internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
 {
-    private readonly ChatSession session;
+    private readonly object gate = new();
+    private readonly IFoundryStreamingSession session;
+    private bool running;
+    private bool disposed;
 
-    internal FoundryLocalStreamingBackend(ChatSession session)
+    // An empty session transfers to this adapter for exclusive use and disposal.
+    // The caller must not retain access after transfer; populated sessions stay caller-owned.
+    internal FoundryLocalStreamingBackend(ChatSession session) : this(new NativeSession(session)) { }
+
+    internal FoundryLocalStreamingBackend(IFoundryStreamingSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
+        if (session.TurnCount != 0)
+            throw new ArgumentException("The adapter requires an empty, exclusively owned session.", nameof(session));
+
         this.session = session;
         try
         {
-            session.SetStreaming(true);
+            session.SetStreaming();
         }
         catch
         {
@@ -59,35 +80,94 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
     {
         ArgumentNullException.ThrowIfNull(messages);
         ArgumentNullException.ThrowIfNull(publish);
-        ValidateOptions(options);
-
-        using var request = new Request();
-        int messageCount = 0;
-        foreach (var message in messages)
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (gate)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var mapped = MapMessage(message);
-            request.AddItem(new MessageItem(mapped.Role, mapped.Text));
-            messageCount++;
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (running) throw new InferenceBusyException();
+            running = true;
         }
-        if (messageCount == 0)
-            throw new NotSupportedException("Foundry Local requires at least one message.");
-
-        await using var response = session.ProcessStreamingRequestAsync(request, cancellationToken);
-        await foreach (var item in response.WithCancellation(cancellationToken).ConfigureAwait(false))
+        try
         {
-            using (item)
+            ValidateOptions(options);
+            List<FoundryMessageInput> inputs = [];
+            foreach (var message in messages)
             {
-                if (item is not TextItem text)
-                    throw new NotSupportedException("Foundry Local returned an unsupported response item.");
-                if (text.Text.Length != 0)
-                    await publish(new ChatResponseUpdate(ChatRole.Assistant, text.Text)).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                inputs.Add(MapMessage(message));
             }
-        }
+            if (inputs.Count == 0)
+                throw new NotSupportedException("Foundry Local requires at least one message.");
+            cancellationToken.ThrowIfCancellationRequested();
 
-        using var finalResponse = await response.FinalResponse.ConfigureAwait(false);
-        ValidateFinishReason(finalResponse.FinishReason);
+            // IChatClient's entire request is authoritative. Only our private native
+            // transcript is discarded, after the preceding response has fully cleaned up.
+            ulong completedTurns = session.TurnCount;
+            if (completedTurns != 0)
+            {
+                session.UndoTurns(completedTurns);
+                if (session.TurnCount != 0) throw new InferenceFailedException();
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            ValidateFinishReason(await session.RunAsync(inputs, publish, cancellationToken).ConfigureAwait(false));
+        }
+        finally
+        {
+            lock (gate) running = false;
+        }
     }
 
-    public void Dispose() => session.Dispose();
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            if (running) throw new InferenceBusyException();
+            disposed = true;
+            session.Dispose();
+        }
+    }
+
+    private sealed class NativeSession : IFoundryStreamingSession
+    {
+        private readonly ChatSession session;
+
+        internal NativeSession(ChatSession session)
+        {
+            ArgumentNullException.ThrowIfNull(session);
+            this.session = session;
+        }
+
+        public ulong TurnCount => session.TurnCount;
+        public void SetStreaming() => session.SetStreaming(true);
+        public void UndoTurns(ulong count) => session.UndoTurns(count);
+
+        public async Task<FinishReason> RunAsync(IReadOnlyList<FoundryMessageInput> messages,
+            Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
+        {
+            using var request = new Request();
+            foreach (var message in messages)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                request.AddItem(new MessageItem(message.Role, message.Text));
+            }
+
+            await using var response = session.ProcessStreamingRequestAsync(request, cancellationToken);
+            await foreach (var item in response.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                using (item)
+                {
+                    if (item is not TextItem text)
+                        throw new NotSupportedException("Foundry Local returned an unsupported response item.");
+                    if (text.Text.Length != 0)
+                        await publish(new ChatResponseUpdate(ChatRole.Assistant, text.Text)).ConfigureAwait(false);
+                }
+            }
+
+            using var finalResponse = await response.FinalResponse.ConfigureAwait(false);
+            return finalResponse.FinishReason;
+        }
+
+        public void Dispose() => session.Dispose();
+    }
 }

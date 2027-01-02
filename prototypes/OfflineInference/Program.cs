@@ -221,12 +221,23 @@ internal static class Program
         await model.LoadAsync();
         try
         {
-            using ChatSession session = new(model);
-            session.SetOptions(new RequestOptions
+            ChatSession session = new(model);
+            FoundryLocalStreamingBackend inference;
+            try
             {
-                Search = new SearchOptions { MaxOutputTokens = OutputBudget, DoSample = false }
-            });
-            RecordingBackend backend = new(new FoundryLocalStreamingBackend(session));
+                session.SetOptions(new RequestOptions
+                {
+                    Search = new SearchOptions { MaxOutputTokens = OutputBudget, DoSample = false }
+                });
+                inference = new FoundryLocalStreamingBackend(session);
+            }
+            catch
+            {
+                session.Dispose();
+                throw;
+            }
+            // Ownership has transferred; only the adapter may now use or dispose the session.
+            RecordingBackend backend = new(inference);
             await using StreamingChatClient client = new(backend, TimeSpan.FromSeconds(15));
             result["stage"] = (double)ProofStage.FirstTurn;
             Stopwatch clock = Stopwatch.StartNew();
@@ -243,7 +254,7 @@ internal static class Program
             }
             terminal++;
             await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            Require(output.ToString() == expected && updates > 1 && terminal == 1 && session.TurnCount == 1);
+            Require(output.ToString() == expected && updates > 1 && terminal == 1);
             result["completion_ms"] = clock.Elapsed.TotalMilliseconds;
             result["updates"] = updates;
             result["terminal_results"] = terminal;
@@ -253,7 +264,12 @@ internal static class Program
             StringBuilder secondOutput = new();
             string secondExpected = Reference(FirstPrompt + expected + "[user]Continue.[assistant]");
             await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync(
-                new[] { new ChatMessage(ChatRole.User, "Continue.") }))
+                new[]
+                {
+                    new ChatMessage(ChatRole.User, "Fixed prompt."),
+                    new ChatMessage(ChatRole.Assistant, output.ToString()),
+                    new ChatMessage(ChatRole.User, "Continue.")
+                }))
             {
                 if (!string.IsNullOrEmpty(update.Text)) secondUpdates++;
                 secondOutput.Append(update.Text);
@@ -261,7 +277,7 @@ internal static class Program
             }
             await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
             Require(secondUpdates > 1 && secondOutput.ToString() == secondExpected
-                && backend.MaximumActive == 1 && session.TurnCount == 2);
+                && backend.MaximumActive == 1);
             result["second_turn"] = 1;
         }
         finally
@@ -286,12 +302,22 @@ internal static class Program
         await model.LoadAsync();
         try
         {
-            using ChatSession session = new(model);
-            session.SetOptions(new RequestOptions
+            ChatSession session = new(model);
+            FoundryLocalStreamingBackend inference;
+            try
             {
-                Search = new SearchOptions { MaxOutputTokens = OutputBudget, DoSample = false }
-            });
-            RecordingBackend backend = new(new FoundryLocalStreamingBackend(session)) { Hold = true };
+                session.SetOptions(new RequestOptions
+                {
+                    Search = new SearchOptions { MaxOutputTokens = OutputBudget, DoSample = false }
+                });
+                inference = new FoundryLocalStreamingBackend(session);
+            }
+            catch
+            {
+                session.Dispose();
+                throw;
+            }
+            RecordingBackend backend = new(inference) { Hold = true };
             using CancellationTokenSource caller = new();
             using CancellationTokenSource deadline = new();
             bool deadlineUsed = false;
@@ -337,10 +363,7 @@ internal static class Program
             Require(backend.Active == 0 && backend.MaximumActive == 1 && client.TakeFailure() is null);
             result[timeout ? "timeout_cleanup_ms" : "cancel_cleanup_ms"] = cleanup.Elapsed.TotalMilliseconds;
             backend.Hold = false;
-            ulong completedTurns = session.TurnCount;
-            Require(completedTurns <= 1);
-            if (completedTurns != 0) session.UndoTurns(completedTurns);
-            Require(session.TurnCount == 0);
+            // The next full request, not an external UndoTurns, determines recovery context.
             await Consume(client, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
             await client.WhenIdleAsync().WaitAsync(TimeSpan.FromSeconds(5));
         }

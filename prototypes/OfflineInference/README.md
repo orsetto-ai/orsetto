@@ -93,7 +93,14 @@ adapter will require that result on every uncancelled turn.
 | Turn | Exact rendered ASCII prompt | Visible tokens before EOS | EOS sample |
 | --- | --- | ---: | ---: |
 | First, also each fresh recovery turn | `[user]Fixed prompt.[assistant]` | 15 | 16 |
-| Second retained turn | First rendered prompt + first visible text + `[user]Continue.[assistant]` | 35 | 36 |
+| Second full-conversation request | First rendered prompt + first visible text + `[user]Continue.[assistant]` | 35 | 36 |
+
+The second request will explicitly supply the first user message, the observed
+first assistant reply and the new user message. The linked adapter now treats
+that full list as authoritative and clears only its exclusively owned native
+transcript before submission. The expected rendered prompt, EOS arithmetic and
+output budget are unchanged; this is not a retained-generator/KV-cache proof.
+See the [ownership and history contract](../../specifications/streaming-inference-boundary.md#authoritative-request-history).
 
 Expected first text:
 
@@ -202,6 +209,9 @@ registry digest. The project will lock Foundry Local SDK/runtime **2.5.0**,
 ONNX Runtime **1.32.0**, GenAI Foundry **0.20.0**, and AI abstractions **10.0.0**.
 Restore will use a credential-free NuGet configuration and locked dependency graph.
 It will link the existing streaming wrapper/backend sources, not modify them.
+The harness will configure a newly created empty session before transferring
+exclusive ownership to the adapter. It will not inspect, reset or dispose that
+session after transfer; client disposal owns the entire adapter lifetime.
 
 The native phase will set `DisableNonessentialTelemetry=true` before
 `FoundryLocalManager.CreateAsync`, with `Web=null`, `UseSharedHost=false` and
@@ -225,12 +235,12 @@ response disposal within five seconds, then run another turn. The tiny native
 producer might already finish while publication is held: these cases will test
 native response cleanup and wrapper ownership, **not prove interruption during
 long-running native computation**. Only after idle/native-response cleanup,
-the experiment will inspect `ChatSession.TurnCount` and explicitly
-`UndoTurns` any already-completed synthetic turn before the fixed recovery
-prompt. It will require an empty committed history and the exact first-turn
-EOS prediction; it will not assume consumer cancellation always beat native
-completion. This documented reset keeps the same session/client but may rebuild
-its generator. It is not evidence of preserving an interrupted conversation.
+the experiment will submit the complete fixed recovery request through the same
+client. The adapter, not the harness, will clear any private completed turn.
+The exact first-turn EOS prediction must still match whether native completion
+or cancellation won; the harness will not inspect or manipulate the transferred
+session. This request-authoritative reset may rebuild the generator. It is not
+evidence of preserving an interrupted conversation or reusing its KV cache.
 The outer container watchdog will fail and
 destroy a hung run; forced destruction is never reported as successful cleanup.
 A successful test will not finish #28's trained cached-model/application proof.
@@ -264,7 +274,7 @@ Example failure, containing only fixed codes:
 | 4 | Derived fixture validation |
 | 5 | Embedded SDK initialization |
 | 6 | Local catalog registration/model load |
-| 7 / 8 | First / second retained turn |
+| 7 / 8 | First / second full-conversation request |
 | 9 / 10 | Cancellation / timeout and recovery |
 | 11 | Missing local model check |
 | 12 | Model unload/unregistration or manager disposal |

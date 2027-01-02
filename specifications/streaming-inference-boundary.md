@@ -1,20 +1,66 @@
 # Streaming inference boundary
 
 **Issue #28: incomplete.** The desktop prototype still uses its synthetic fixture
-client. A narrowly scoped Foundry Local backend now accepts an existing
-`ChatSession`, enables streaming, and maps system, user and assistant text
+client. A narrowly scoped Foundry Local backend now takes exclusive ownership of
+an empty `ChatSession`, enables streaming, and maps system, user and assistant text
 messages. It rejects all non-null `ChatOptions` and unsupported message or
 response content rather than silently ignoring them. It has not been wired into
 the app and does not provide a session/model factory. It does not initialize the
-SDK, download a model, or persist request content. Its tests cover message,
-option and finish-reason mapping only; they do not exercise native inference or
-resource cleanup.
+SDK, download a model, or persist request content. Its tests exercise the adapter
+through a controllable SDK-boundary session, without native initialization.
+They do not establish native inference or native resource cleanup.
 The adapter treats a final `Stop` as completion and other finish reasons as a
 sanitized failure, so a length-limited response is not reported as complete.
 Synthetic tests cover this mapping; native finish behavior remains unverified.
 `StreamingChatClient` remains an opt-in `IChatClient` wrapper over an injected
 backend. A typed unavailable-model failure carries the name separately from its
 generic diagnostic message. Callers must not log an untrusted name.
+
+## Authoritative request history
+
+Each `IChatClient` request supplies the complete intended conversation, including
+prior assistant replies and any system instructions it needs. The adapter
+validates and snapshots the entire message list before changing native history.
+Before submitting a valid request, it calls `UndoTurns(TurnCount)` if its private
+session has completed turns, and verifies that none remain. It never resets a
+caller-maintained message list, journal or shared session. A populated injected
+session is rejected before streaming is enabled, undo is attempted or disposal
+ownership is accepted. After an empty session transfers, its caller must not use,
+share or dispose it; the adapter owns it exclusively.
+
+This is deliberate per-request context replacement, not incremental session
+continuation: callers sending only a new user message will not implicitly receive
+earlier context. An invalid request or cancellation during validation leaves the
+private transcript untouched. A failed undo prevents submission; no request runs
+against stale context. Direct adapter overlap and disposal while running are
+rejected, and the wrapper keeps its existing busy/cancellation contract.
+
+Pinned Foundry Local 2.5.0, commit
+`b67031d25e6abce0ce1b333a3d656eca06a745b5`, establishes the rationale in source:
+
+- [Requests append to retained messages][chat-append]; sending a full conversation
+  twice without clearing the private session repeats earlier turns.
+- [Transcript commits and undo publish atomically][chat-transcript]. There is no
+  partially published turn for `TurnCount` to miss. A streaming prefix is not a
+  committed turn. [Undoing every completed turn destroys retained generator
+  state][chat-undo]; partial undo is not used by this adapter.
+- [An uncommitted processing exit invalidates generator state][chat-uncommitted].
+  Cancellation that wins before completion commits nothing. Native completion
+  may instead win before consumer cancellation or publication failure; a `Length`
+  result can also commit even though this adapter reports failure. On the next
+  valid request, all such private completed turns are cleared.
+- [Managed response cleanup waits for the producer][chat-cleanup]. The adapter's
+  session task awaits response disposal before returning or throwing, so its
+  busy gate and the wrapper's idle transition cannot admit a reset during cleanup.
+
+Synthetic regressions cover full-conversation replay, independent requests,
+populated-session rejection, validation before undo, failed/ineffective undo,
+committed `Length`, publication failure, committed and uncommitted cancellation,
+timeout and failure with held cleanup. These are adapter-contract tests and source
+evidence, not executed native SDK tests. Full-context replay may lose KV-cache
+reuse; no native performance improvement or cross-platform behavior is claimed.
+
+## Runtime and isolation limits
 
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
 It demonstrates partial text, cancellation, timeout, unavailability and failure;
@@ -133,3 +179,8 @@ transitions. These tests are not evidence of native SDK behavior.
 [winml-ensure]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/ep_detection/winml_ep_bootstrapper.cc#L141-L170
 [appcontainer]: https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer
 [sandbox]: https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file
+[chat-append]: https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/inferencing/generative/chat/chat_session.cc#L1743-L1749
+[chat-transcript]: https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/inferencing/generative/chat/chat_transcript.cc#L502-L579
+[chat-undo]: https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/inferencing/generative/chat/chat_session.cc#L2863-L2893
+[chat-uncommitted]: https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/inferencing/generative/chat/chat_session.cc#L1994-L2003
+[chat-cleanup]: https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cs/src/StreamingResponse.cs#L159-L199
