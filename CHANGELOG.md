@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0] - 2027-01-02
+
+This planning pre-release completes a disposable streaming prototype, not a production application.
+
+### Added
+
+- **Cached in-process streaming proof** - Exercise a pinned local CPU model on confined Linux x64, with ordered partial responses, one completed result, named-model rejection and no overlapping turns.
+- **Synthetic streaming window** - Try completion, cancellation, timeout and missing-model states on Windows, with sending disabled until backend cleanup finishes. Its output is scripted, not native inference.
+
+### Changed
+
+- **Prototype evidence** - Record scheduled-deadline recovery and a fresh SDK manager resolving its persisted local registration without re-registering. Active-compute interruption, SDK-downloaded user caches, native desktop integration and other native platforms remain unverified.
+
 ## [0.5.1] - 2027-01-02
 
 This planning pre-release adds evidence, not a production support guarantee.

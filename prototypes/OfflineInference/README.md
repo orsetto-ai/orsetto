@@ -4,14 +4,23 @@
 original upstream synthetic fixture cannot produce EOS. This draft uses an
 explicitly derived EOS15 fixture, with the ONNX graph byte-for-byte unchanged.
 The separate trained proof uses a pinned public Qwen conversion. Neither
-establishes desktop production isolation or cached-model compatibility.
+establishes desktop production isolation or SDK-downloaded user-cache compatibility.
 
-This proposed disposable proof will address part of issue #28 under epic #6,
-following the package inventory in #26. Neither mode will change the desktop
+This disposable proof records the bounded prototype criteria of issue #28 under
+epic #6, following the package inventory in #26. Its verified native combination
+is the pinned CPU model and fixed synthetic prompts in the confined Linux x64
+container. Neither mode will change the desktop
 runtime, use a user cache, or establish production support. The synthetic mode
 will not download a trained model; the separate trained mode will.
 Production cached-model compatibility and a complete isolation result remain
 unverified.
+
+The acceptance evidence is ordered partial output and one observed SDK `Stop`
+result, bounded caller cancellation and scheduled deadlines with busy disclosure,
+named-model rejection before loading, a second non-overlapping turn, and measured
+first-token time, completion time and memory. The recorded timings do not
+establish a universal native-computation bound. Process restart, native desktop
+integration and SDK-downloaded public caches are not claimed by this prototype.
 
 ## Separate trained-model candidate
 

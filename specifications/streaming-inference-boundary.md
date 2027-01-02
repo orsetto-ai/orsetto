@@ -1,11 +1,11 @@
 # Streaming inference boundary
 
-**Issue #28: incomplete.** The desktop prototype still uses its synthetic fixture
+**Issue #28: verified disposable Linux x64 prototype.** The desktop prototype still uses its synthetic fixture
 client. A narrowly scoped Foundry Local backend now takes exclusive ownership of
 an empty `ChatSession`, enables streaming, and maps system, user and assistant text
 messages. It rejects all non-null `ChatOptions` and unsupported message or
 response content rather than silently ignoring them. It has not been wired into
-the app and does not provide a session/model factory. It does not initialize the
+the app and does not provide a desktop session/model factory. It does not initialize the
 SDK, download a model, or persist request content. Its tests exercise the adapter
 through a controllable SDK-boundary session, without native initialization.
 The separate disposable Linux proof exercises native inference and cleanup
@@ -17,6 +17,15 @@ Synthetic tests cover this mapping; both Linux proofs exercised `Stop`.
 `StreamingChatClient` remains an opt-in `IChatClient` wrapper over an injected
 backend. A typed unavailable-model failure carries the name separately from its
 generic diagnostic message. Callers must not log an untrusted name.
+
+The issue's acceptance evidence is scoped to the pinned model and fixed synthetic
+inputs in the confined Linux x64 harness: ordered partials and one observed
+`Stop` result, caller cancellation and scheduled deadlines with cleanup/recovery,
+busy rejection, named-model rejection before loading, and measured first-token
+time, completion time and memory. Completion of this disposable prototype does
+not imply active-compute interruption, universal timing bounds, SDK-downloaded
+user-cache compatibility, native desktop integration or production graduation.
+Those limitations and untested native platforms remain explicit below.
 
 ## Authoritative request history
 
