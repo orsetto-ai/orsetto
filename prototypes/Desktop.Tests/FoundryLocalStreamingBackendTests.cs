@@ -25,6 +25,27 @@ public sealed class FoundryLocalStreamingBackendTests
     }
 
     [Fact]
+    public async Task GeneratedStreamingTextIsPublishedVerbatimWithoutSerializingTheTerminalResponse()
+    {
+        const string generated = """{"type":"tool_call","call_id":"synthetic-call","name":"unoffered_tool","arguments":{"note":7}}""";
+        var session = new RetainingSession();
+        session.Planned.Enqueue(new SessionCall { GeneratedText = generated });
+        using var backend = new FoundryLocalStreamingBackend(session);
+        List<ChatResponseUpdate> updates = [];
+
+        await backend.RunAsync(First, null, update =>
+        {
+            updates.Add(update);
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        ChatResponseUpdate update = Assert.Single(updates);
+        Assert.Equal(ChatRole.Assistant, update.Role);
+        Assert.Equal(generated, update.Text);
+        Assert.Equal(1UL, session.TurnCount);
+    }
+
+    [Fact]
     public void PopulatedSessionIsRejectedWithoutChangingOrDisposingIt()
     {
         var session = new RetainingSession();
@@ -404,7 +425,7 @@ public sealed class FoundryLocalStreamingBackendTests
             try
             {
                 if (call.CommitBeforePublish) Commit(messages);
-                await publish(new ChatResponseUpdate(ChatRole.Assistant, Reply.Text));
+                await publish(new ChatResponseUpdate(ChatRole.Assistant, call.GeneratedText));
                 if (call.WaitForCancellation) await call.Never.Task.WaitAsync(cancellationToken);
                 if (call.Failure is not null) throw call.Failure;
                 if (!call.CommitBeforePublish) Commit(messages);
@@ -445,6 +466,7 @@ public sealed class FoundryLocalStreamingBackendTests
         internal bool WaitForCancellation { get; init; }
         internal InvalidOperationException? Failure { get; init; }
         internal FinishReason Reason { get; init; } = FinishReason.Stop;
+        internal string GeneratedText { get; init; } = Reply.Text;
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Cleaning { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Cleanup { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

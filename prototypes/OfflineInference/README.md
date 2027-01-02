@@ -57,6 +57,14 @@ passed separately; it did not reproduce this native failure. An optional bounded
 format category will identify the structural rejection inside confinement
 without exporting text or relaxing JSON validation.
 
+The [JSON-guided run](https://github.com/orsetto-ai/orsetto/actions/runs/53326115814)
+at `81847a03481498a06600c2b42d4b6553b1aadd9e` returned
+`{"agent_case":1,"agent_failure":2,"agent_format":8,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`.
+The valid case still failed another protocol parse check despite generic
+JSON-object guidance. Native transport extraction and structural envelope
+guidance will be investigated next; the dispatcher and its invocation witnesses
+will remain strict. No native agent success is claimed.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not

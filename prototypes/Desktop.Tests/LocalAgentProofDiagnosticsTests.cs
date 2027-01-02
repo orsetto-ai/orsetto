@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Desktop;
 using Desktop.Tests;
 using Xunit;
@@ -65,15 +66,49 @@ public sealed class LocalAgentProofDiagnosticsTests
     }
 
     [Fact]
-    public void LocalAgentNativeOptionsRequestOnlyGenericJsonObjects()
+    public void LocalAgentNativeOptionsConstrainOnlyTheTwoProposalEnvelopes()
     {
-        var options = LocalAgentProof.CreateJsonObjectRequestOptions();
+        var options = LocalAgentProof.CreateStructuredProposalRequestOptions();
 
         Assert.Equal(256, options.Search.MaxOutputTokens);
         Assert.False(options.Search.DoSample);
         Assert.Equal(2, options.AdditionalOptions.Count);
         Assert.Equal("json_schema", options.AdditionalOptions["guidance_type"]);
-        Assert.Equal("""{"type":"object"}""", options.AdditionalOptions["guidance_data"]);
+
+        using JsonDocument schema = JsonDocument.Parse(options.AdditionalOptions["guidance_data"]);
+        JsonElement branches = schema.RootElement.GetProperty("anyOf");
+        Assert.Equal(2, branches.GetArrayLength());
+
+        JsonElement tool = branches[0];
+        Assert.Equal("object", tool.GetProperty("type").GetString());
+        Assert.Equal(
+            new[] { "type", "call_id", "name", "arguments" },
+            tool.GetProperty("required").EnumerateArray().Select(field => field.GetString()));
+        Assert.False(tool.GetProperty("additionalProperties").GetBoolean());
+        JsonElement toolProperties = tool.GetProperty("properties");
+        Assert.Equal("tool_call", Assert.Single(
+            toolProperties.GetProperty("type").GetProperty("enum").EnumerateArray()).GetString());
+        JsonElement callId = toolProperties.GetProperty("call_id");
+        Assert.Equal("string", callId.GetProperty("type").GetString());
+        Assert.Equal("type", Assert.Single(callId.EnumerateObject()).Name);
+        JsonElement name = toolProperties.GetProperty("name");
+        Assert.Equal("string", name.GetProperty("type").GetString());
+        Assert.Equal("type", Assert.Single(name.EnumerateObject()).Name);
+        JsonElement arguments = toolProperties.GetProperty("arguments");
+        Assert.Equal("object", arguments.GetProperty("type").GetString());
+        Assert.Equal("type", Assert.Single(arguments.EnumerateObject()).Name);
+
+        JsonElement text = branches[1];
+        Assert.Equal("object", text.GetProperty("type").GetString());
+        Assert.Equal(
+            new[] { "type", "text" },
+            text.GetProperty("required").EnumerateArray().Select(field => field.GetString()));
+        Assert.False(text.GetProperty("additionalProperties").GetBoolean());
+        JsonElement textProperties = text.GetProperty("properties");
+        Assert.Equal("text", Assert.Single(
+            textProperties.GetProperty("type").GetProperty("enum").EnumerateArray()).GetString());
+        Assert.Equal("string", textProperties.GetProperty("text").GetProperty("type").GetString());
+
         Assert.DoesNotContain(AgentTurnFixture.Tool, options.AdditionalOptions["guidance_data"]);
         Assert.DoesNotContain(AgentTurnFixture.Note, options.AdditionalOptions["guidance_data"]);
     }

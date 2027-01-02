@@ -102,14 +102,41 @@ internal static class LocalAgentProof
         }
     }
 
-    // The native ChatSession JSON-object guidance stays generic so the dispatcher can witness invalid names/arguments.
-    internal static RequestOptions CreateJsonObjectRequestOptions() => new()
+    internal const string ProposalGuidanceSchema = """
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": { "type": "string", "enum": ["tool_call"] },
+                "call_id": { "type": "string" },
+                "name": { "type": "string" },
+                "arguments": { "type": "object" }
+              },
+              "required": ["type", "call_id", "name", "arguments"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": { "type": "string", "enum": ["text"] },
+                "text": { "type": "string" }
+              },
+              "required": ["type", "text"],
+              "additionalProperties": false
+            }
+          ]
+        }
+        """;
+
+    // The outer envelope is fixed; arguments stay structurally open so malformed values remain observable.
+    internal static RequestOptions CreateStructuredProposalRequestOptions() => new()
     {
         Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false },
         AdditionalOptions = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["guidance_type"] = "json_schema",
-            ["guidance_data"] = """{"type":"object"}"""
+            ["guidance_data"] = ProposalGuidanceSchema
         }
     };
 
@@ -212,7 +239,7 @@ internal static class LocalAgentProof
             FoundryLocalStreamingBackend backend;
             try
             {
-                session.SetOptions(CreateJsonObjectRequestOptions());
+                session.SetOptions(CreateStructuredProposalRequestOptions());
                 backend = new FoundryLocalStreamingBackend(session);
             }
             catch
