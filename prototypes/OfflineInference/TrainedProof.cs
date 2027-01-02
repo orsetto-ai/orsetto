@@ -58,59 +58,121 @@ internal static class TrainedProof
             .SetStringProperty(ModelInfoPropertyKeys.Task, "chat-completion")
             .SetStringProperty(ModelInfoPropertyKeys.DeviceType, "CPU")
             .SetStringProperty(ModelInfoPropertyKeys.ExecutionProvider, "CPUExecutionProvider");
-        IModel model = await catalog.RegisterModelAsync("/model", ModelId, metadata);
-        await model.LoadAsync();
+        await catalog.RegisterModelAsync("/model", ModelId, metadata);
         try
         {
-            await RunTurns(model, result);
+            await RunTurns(catalog, result);
+            result["stage"] = 12;
         }
         finally
         {
-            await model.UnloadAsync();
+            await catalog.UnregisterModelAsync(ModelId);
         }
-        result["stage"] = 11;
-        Require(await catalog.GetModelVariantAsync("orsetto-missing:1") is null);
-        result["unavailable_model"] = 1;
-        result["stage"] = 12;
-        await catalog.UnregisterModelAsync(ModelId);
         Require(manager.Urls is null);
     }
 
-    private static async Task RunTurns(IModel model, Dictionary<string, double> result)
+    // This is a proof-only boundary, not a desktop model factory. Resolution
+    // failure must not invoke the callback that loads the model and creates a client.
+    internal static async Task<TClient> CreateNamedClientAsync<TModel, TClient>(
+        string name, Func<string, Task<TModel?>> resolve, Func<TModel, Task<TClient>> create)
+        where TModel : class
     {
-        ChatSession session = new(model);
-        TurnEvidence? evidence = null;
-        FoundryLocalStreamingBackend inference;
-        try
-        {
-            session.SetOptions(new RequestOptions
-            {
-                Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false }
-            });
-            inference = new FoundryLocalStreamingBackend(session, reason => evidence?.ObserveFinal(reason),
-                (canceled, turns) => evidence?.ObserveCancellation(canceled, turns));
-        }
-        catch
-        {
-            session.Dispose();
-            throw;
-        }
+        TModel? model = await resolve(name);
+        if (model is null) throw new ModelUnavailableException(name);
+        return await create(model);
+    }
 
-        RecordingBackend backend = new(inference, () => evidence);
+    private static async Task RunTurns(ICatalog catalog, Dictionary<string, double> result)
+    {
+        IModel? loaded = null;
+        TurnEvidence? evidence = null;
+        RecordingBackend? backend = null;
+        int creationAttempts = 0;
         using CancellationTokenSource deadline = new();
         bool useDeadline = false;
-        await using StreamingChatClient client = new(backend, TurnLimit, () =>
+
+        async Task<StreamingChatClient> CreateClient(IModel model)
         {
-            if (useDeadline)
+            creationAttempts++;
+            Require(string.Equals(model.Id, ModelId, StringComparison.Ordinal));
+            loaded = model;
+            await model.LoadAsync();
+            ChatSession session = new(model);
+            FoundryLocalStreamingBackend inference;
+            try
             {
-                useDeadline = false;
-                return deadline;
+                session.SetOptions(new RequestOptions
+                {
+                    Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false }
+                });
+                inference = new FoundryLocalStreamingBackend(session, reason => evidence?.ObserveFinal(reason),
+                    (canceled, turns) => evidence?.ObserveCancellation(canceled, turns));
             }
-            return new CancellationTokenSource(TurnLimit);
-        });
+            catch
+            {
+                session.Dispose();
+                throw;
+            }
+
+            RecordingBackend candidate = new(inference, () => evidence);
+            try
+            {
+                StreamingChatClient client = new(candidate, TurnLimit, () =>
+                {
+                    if (useDeadline)
+                    {
+                        useDeadline = false;
+                        return deadline;
+                    }
+                    return new CancellationTokenSource(TurnLimit);
+                });
+                backend = candidate;
+                return client;
+            }
+            catch
+            {
+                candidate.Dispose();
+                throw;
+            }
+        }
+
+        try
+        {
+            result["stage"] = 11;
+            const string missingName = "orsetto-missing:1";
+            try
+            {
+                await using StreamingChatClient unexpected = await CreateNamedClientAsync(
+                    missingName, name => catalog.GetModelVariantAsync(name), CreateClient);
+                throw new InvalidOperationException("Unavailable model was accepted.");
+            }
+            catch (ModelUnavailableException failure) when (failure.ModelName == missingName)
+            {
+                Require(creationAttempts == 0 && loaded is null && backend is null);
+            }
+            result["unavailable_model"] = 1;
+            result["stage"] = 6;
+            await using StreamingChatClient client = await CreateNamedClientAsync(
+                ModelId, name => catalog.GetModelVariantAsync(name), CreateClient);
+            await ExerciseClient(client, backend ?? throw new InvalidOperationException("Client creation failed."),
+                deadline, result,
+                value => evidence = value, () => useDeadline = true);
+        }
+        finally
+        {
+            if (loaded is not null) await loaded.UnloadAsync();
+        }
+    }
+
+    private static async Task ExerciseClient(StreamingChatClient client, RecordingBackend backend,
+        CancellationTokenSource deadline, Dictionary<string, double> result,
+        Action<TurnEvidence> setEvidence, Action enableDeadline)
+    {
+        TurnEvidence evidence;
 
         result["stage"] = 7;
         evidence = new TurnEvidence();
+        setEvidence(evidence);
         Stopwatch clock = Stopwatch.StartNew();
         string first = await CompleteTurn(client, evidence, [new ChatMessage(ChatRole.User, "Say hello.")], clock);
         result["first_token_ms"] = evidence.FirstTokenMilliseconds;
@@ -121,6 +183,7 @@ internal static class TrainedProof
 
         result["stage"] = 8;
         evidence = new TurnEvidence();
+        setEvidence(evidence);
         await CompleteTurn(client, evidence,
         [
             new ChatMessage(ChatRole.User, "Say hello."),
@@ -132,14 +195,17 @@ internal static class TrainedProof
 
         result["stage"] = 9;
         evidence = new TurnEvidence();
+        setEvidence(evidence);
         await StopTurn(client, backend, false, deadline, result);
         result["stage"] = 10;
         evidence = new TurnEvidence();
-        useDeadline = true;
+        setEvidence(evidence);
+        enableDeadline();
         await StopTurn(client, backend, true, deadline, result);
 
         result["stage"] = 13;
         evidence = new TurnEvidence();
+        setEvidence(evidence);
         using CancellationTokenSource caller = new();
         Stopwatch cancellation = Stopwatch.StartNew();
         try
@@ -166,6 +232,7 @@ internal static class TrainedProof
         result["native_cancel_cleanup_ms"] = cancellation.Elapsed.TotalMilliseconds;
         result["native_cancel_won"] = 1;
         evidence = new TurnEvidence();
+        setEvidence(evidence);
         await CompleteTurn(client, evidence, [new ChatMessage(ChatRole.User, "Say hello.")], Stopwatch.StartNew());
         Require(backend.MaximumActive == 1);
         result["native_cancel_recovery"] = 1;

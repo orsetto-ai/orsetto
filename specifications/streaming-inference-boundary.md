@@ -92,6 +92,14 @@ was interrupted, or that the desktop has a production no-egress boundary.
 Detailed metrics and earlier failed attempts are in the
 [trained proof record](../prototypes/OfflineInference/README.md#separate-trained-model-candidate).
 
+The current trained proof routes missing and pinned names through a proof-only
+client creation boundary before loading. A null local lookup rejects the name
+without entering the loader; synthetic resolver/client tests cover that decision.
+The loader also requires an exact SDK model ID match. The historical trained
+runs did not exercise this modified boundary. It is not a desktop factory, and
+native catalog behavior, user-cache availability and the modified confined path
+remain unverified.
+
 A [later trained run](https://github.com/orsetto-ai/orsetto/actions/runs/53307057335)
 observed SDK terminal cancellation after a delivered update without holding
 publication, no committed turn, cleanup and a successful subsequent request.

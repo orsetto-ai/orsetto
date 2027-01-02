@@ -11,6 +11,99 @@ namespace Desktop.Tests;
 public sealed class TrainedProofTests
 {
     [Fact]
+    public async Task NamedClientRejectsMissingBeforeCreationOrDispatch()
+    {
+        List<string> lookups = [];
+        int creations = 0;
+        CountingBackend backend = new();
+        const string missing = "synthetic-missing";
+
+        ModelUnavailableException failure = await Assert.ThrowsAsync<ModelUnavailableException>(() =>
+            TrainedProof.CreateNamedClientAsync<object, StreamingChatClient>(
+                missing, name =>
+                {
+                    lookups.Add(name);
+                    return Task.FromResult<object?>(null);
+                }, model =>
+                {
+                    creations++;
+                    return Task.FromResult(new StreamingChatClient(backend, TimeSpan.FromSeconds(5)));
+                }));
+
+        Assert.Equal([missing], lookups);
+        Assert.Equal(missing, failure.ModelName);
+        Assert.DoesNotContain(missing, failure.Message);
+        Assert.Equal(0, creations);
+        Assert.Equal(0, backend.Calls);
+        Assert.False(backend.Disposed);
+    }
+
+    [Fact]
+    public async Task NamedClientUsesResolvedModelAndOwnsItsBackend()
+    {
+        object selected = new();
+        CountingBackend backend = new();
+        List<string> lookups = [];
+        int creations = 0;
+
+        await using (StreamingChatClient client = await TrainedProof.CreateNamedClientAsync(
+            "synthetic-selected", name =>
+            {
+                lookups.Add(name);
+                return Task.FromResult<object?>(selected);
+            }, model =>
+            {
+                Assert.Same(selected, model);
+                creations++;
+                return Task.FromResult(new StreamingChatClient(backend, TimeSpan.FromSeconds(5)));
+            }))
+        {
+            await foreach (ChatResponseUpdate _ in client.GetStreamingResponseAsync(
+                [new ChatMessage(ChatRole.User, "synthetic")])) { }
+            await client.WhenIdleAsync();
+        }
+
+        Assert.Equal(["synthetic-selected"], lookups);
+        Assert.Equal(1, creations);
+        Assert.Equal(1, backend.Calls);
+        Assert.True(backend.Disposed);
+    }
+
+    [Fact]
+    public async Task NamedClientDoesNotSubstituteOnResolutionOrCreationFailure()
+    {
+        int creations = 0;
+        int lookups = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            TrainedProof.CreateNamedClientAsync<object, StreamingChatClient>(
+                "synthetic", _ =>
+                {
+                    lookups++;
+                    return Task.FromException<object?>(new InvalidOperationException());
+                }, _ =>
+                {
+                    creations++;
+                    throw new InvalidOperationException();
+                }));
+        Assert.Equal(1, lookups);
+        Assert.Equal(0, creations);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            TrainedProof.CreateNamedClientAsync<object, StreamingChatClient>(
+                "synthetic", _ =>
+                {
+                    lookups++;
+                    return Task.FromResult<object?>(new object());
+                }, _ =>
+                {
+                    creations++;
+                    throw new InvalidOperationException();
+                }));
+        Assert.Equal(2, lookups);
+        Assert.Equal(1, creations);
+    }
+
+    [Fact]
     public void SyntheticAssetsMustMatchSizeDigestAndExactFileSet()
     {
         string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -191,6 +284,21 @@ public sealed class TrainedProofTests
     private sealed class DisposableEvidence : IDisposable
     {
         public bool Disposed { get; private set; }
+        public void Dispose() => Disposed = true;
+    }
+
+    private sealed class CountingBackend : IStreamingBackend
+    {
+        public int Calls { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public async Task RunAsync(IEnumerable<ChatMessage> messages, ChatOptions? options,
+            Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
+        {
+            Calls++;
+            await publish(new ChatResponseUpdate(ChatRole.Assistant, "synthetic"));
+        }
+
         public void Dispose() => Disposed = true;
     }
 

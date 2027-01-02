@@ -59,6 +59,20 @@ missing model. It did not establish interruption of active native computation,
 application-level model rejection, use of a user's cache, or production
 no-egress. Metrics apply only to this fixture, prompt and runner.
 
+The current trained proof changes that path: after registration, both the
+missing name and the pinned name pass through the same proof-only client
+creation boundary. A null local-catalog lookup raises `ModelUnavailableException`
+before the loading/client callback; the proof checks that callback was not
+entered for the missing name. The resolved pinned model is loaded and used by
+the streaming client only after its SDK ID matches the requested ID; the client
+is disposed before the model is unloaded. Lookup, loading and creation failures
+stop the proof; there is no substitution.
+Synthetic tests exercise this boundary with an injected resolver and fake
+backend without initializing the SDK. They do not verify native catalog
+semantics, a user's cache, or desktop dispatch. The historical runs above
+predate this change; the modified native path requires a separately authorized
+confined run.
+
 The connected preparation process will fetch exactly these public files with
 no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:
 ordinary files to the exact pinned Hugging Face resolve-cache path, LFS files
