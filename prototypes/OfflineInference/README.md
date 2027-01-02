@@ -1,17 +1,35 @@
 # Opt-in offline native inference proof
 
-**Unrun experiment, not native-inference evidence.** The original upstream
-fixture cannot produce EOS. This draft will instead use an explicitly derived
-synthetic EOS15 fixture, with the ONNX graph byte-for-byte unchanged.
-The native executable, Docker image and workflow have not run. Predictions below
-come from the exact tiny fixture's generator and pinned runtime source, not Qwen
-or a trained model. The adapter's finish-reason check in `c866a40` remains intact.
+**Failed experiment, not native-inference evidence.** The original upstream
+fixture cannot produce EOS. This draft uses an explicitly derived synthetic
+EOS15 fixture, with the ONNX graph byte-for-byte unchanged. One authorized
+disposable run reached SDK initialization but returned a runtime failure.
+Predictions below come from the exact tiny fixture's generator and pinned runtime
+source, not Qwen or a trained model. The adapter's finish-reason check in
+`c866a40` remains intact.
 
 This proposed disposable proof will address part of issue #28 under epic #6,
 following the package inventory in #26. It will not change the desktop runtime,
 download a trained model, use a user cache, or establish production support.
-The workflow has not run. Native compatibility, cancellation and isolation
-results remain unverified until a successful authorized Linux run.
+Native compatibility, cancellation and a complete isolation result remain
+unverified.
+
+## Authorized run result
+
+The [authorized GitHub-hosted run](https://github.com/orsetto-ai/orsetto/actions/runs/53292504991) used commit
+`5b4b4da28f6f3fa70c1494418f57f003e8677f11` and returned only the
+allowlisted numeric failure:
+
+```json
+{"cleanup_failed":0,"error":4,"passed":0,"stage":5}
+```
+
+Stage 5 is SDK initialization; error 4 is an SDK/runtime failure. The numeric
+result does not identify its cause. The preceding positive controls, confinement
+checks and fixture validation completed according to the proof's stage sequence;
+these checks do not establish a general no-egress guarantee. Model registration,
+model inference and cancellation were not reached. The runner reported no
+cleanup failure. No SDK logs or exception messages were inspected.
 
 ## Disclosed natural-EOS variant
 
@@ -136,11 +154,13 @@ actual tokenizer ingestion, native generation and finish reason remain unverifie
 
 ## Explicit execution boundary
 
-The draft workflow will be eligible only through `workflow_dispatch`, with its
+The draft workflow is again eligible only through `workflow_dispatch`, with its
 authorization input enabled. Invalid static references or input hashes will
-fail before image construction or native execution. GitHub normally requires the workflow to exist on the default
-branch before dispatch; an unmerged draft is not assumed dispatchable. No remote
-workflow, dispatch, label or release has been created.
+fail before image construction or native execution. GitHub normally requires the
+workflow to exist on the default branch before dispatch; an unmerged draft is
+not assumed dispatchable. The one authorized run used a temporary, specifically
+approved pull-request label trigger; that trigger and the PR label were removed
+after the run. No release was created.
 
 The connected GitHub-hosted VM will acquire public inputs and restore packages
 before building an image. This preparation and GitHub's runner communications are
