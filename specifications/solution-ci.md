@@ -59,8 +59,11 @@ on macOS: its cancellable wait could become cancelled before the injected
 provider fault reached the service's actual execution task. The regression
 now waits for that real execution-task fault while quit is held at its
 checkpoint, then allows shutdown to continue. It still asserts failed
-shutdown; no failure is skipped, suppressed or relabeled. The corrected
-revision will require a fresh three-OS run before completion.
+shutdown; no failure is skipped, suppressed or relabeled. Corrected
+[run 53355800794](https://github.com/orsetto-ai/orsetto/actions/runs/53355800794)
+on revision `1bbea38b07ff11e0febac8f89e3c9b5ae9920b0f` passed all three legs:
+SDK 10.0.405, zero build warnings/errors and 31 passing tests with no skips
+on each. This is the corrected implementation checkpoint.
 
 These observations cover headless synthetic solution tests only. Native
 desktop interaction, accessibility, translated UI, ARM runners and actual
