@@ -26,30 +26,16 @@ internal static class Program
 
     private enum ProofError { None, Condition, Cancellation, Timeout, Runtime }
 
-    private static async Task<int> Main(string[] args)
+    private static Task<int> Main(string[] args) =>
+        ExecuteAsync(result => Run(args, result), json => File.WriteAllText(ResultPath, json));
+
+    internal static async Task<int> ExecuteAsync(
+        Func<Dictionary<string, double>, Task> run, Action<string> writeResult)
     {
         Dictionary<string, double> result = new() { ["passed"] = 0, ["stage"] = 0, ["error"] = 0 };
         try
         {
-            Require(OperatingSystem.IsLinux() && args.Length == 1);
-            Require(Environment.GetEnvironmentVariable("ORSETTO_OFFLINE_PROOF") == "1");
-            Directory.CreateDirectory("/state/tmp");
-            ValidateFilesystem();
-            if (args[0] == "--positive")
-            {
-                result["stage"] = (double)ProofStage.Positive;
-                await PositiveControls();
-            }
-            else
-            {
-                Require(args[0] == "--offline");
-                result["stage"] = (double)ProofStage.Confinement;
-                await ValidateConfinement();
-                result["stage"] = (double)ProofStage.Fixture;
-                ValidateFixture();
-                await RunNative(result);
-                result["stage"] = (double)ProofStage.Completed;
-            }
+            await run(result);
             result["passed"] = 1;
         }
         catch (Exception failure)
@@ -66,13 +52,36 @@ internal static class Program
         }
         try
         {
-            File.WriteAllText(ResultPath, JsonSerializer.Serialize(result));
+            writeResult(JsonSerializer.Serialize(result));
         }
         catch (Exception)
         {
             return 2;
         }
         return result["passed"] == 1 ? 0 : 1;
+    }
+
+    private static async Task Run(string[] args, Dictionary<string, double> result)
+    {
+        Require(OperatingSystem.IsLinux() && args.Length == 1);
+        Require(Environment.GetEnvironmentVariable("ORSETTO_OFFLINE_PROOF") == "1");
+        Directory.CreateDirectory("/state/tmp");
+        ValidateFilesystem();
+        if (args[0] == "--positive")
+        {
+            result["stage"] = (double)ProofStage.Positive;
+            await PositiveControls();
+        }
+        else
+        {
+            Require(args[0] == "--offline");
+            result["stage"] = (double)ProofStage.Confinement;
+            await ValidateConfinement();
+            result["stage"] = (double)ProofStage.Fixture;
+            ValidateFixture();
+            await RunNative(result);
+            result["stage"] = (double)ProofStage.Completed;
+        }
     }
 
     private static void Require(bool condition)
@@ -195,11 +204,13 @@ internal static class Program
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static async Task RunNative(Dictionary<string, double> result)
+    internal static async Task RunNative(Dictionary<string, double> result,
+        Func<bool>? isInitialized = null, Func<Task>? create = null)
     {
         result["stage"] = (double)ProofStage.Initialization;
-        Require(!FoundryLocalManager.IsInitialized);
-        await InitializationDiagnostics.CreateAsync(() => FoundryLocalManager.CreateAsync(new Configuration
+        Require((isInitialized is null) == (create is null));
+        Require(!(isInitialized?.Invoke() ?? FoundryLocalManager.IsInitialized));
+        await InitializationDiagnostics.CreateAsync(create ?? (() => FoundryLocalManager.CreateAsync(new Configuration
         {
             AppName = "orsetto-offline-proof",
             AppDataDir = "/state/app",
@@ -208,7 +219,7 @@ internal static class Program
             DisableNonessentialTelemetry = true,
             UseSharedHost = false,
             Web = null
-        }, NullLogger.Instance), result);
+        }, NullLogger.Instance)), result);
         using FoundryLocalManager manager = FoundryLocalManager.Instance;
         Require(manager.Urls is null);
         result["stage"] = (double)ProofStage.Model;

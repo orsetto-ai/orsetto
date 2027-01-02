@@ -351,6 +351,10 @@ exception contents are not inspected. Absence of either field does not identify 
 Stage 5 also includes checks outside `CreateAsync`, and the earlier 5/4 result
 contained no SDK category and cannot be retrospectively classified.
 
+Synthetic desktop tests exercise `RunNative` with a failing injected initializer,
+serialize its result through the proof's error handler, and pass that JSON to the
+Python artifact validator. They do not execute the guarded dispatch or native SDK.
+
 Error categories will be **0** success, **1** condition/validation failure,
 **2** unexpected cancellation, **3** timeout, **4** SDK/runtime/host operation
 failure, **5** unavailable or invalid artifact, **6** inconsistent exit status,
