@@ -350,17 +350,23 @@ class ProofTests(unittest.TestCase):
                         commands = [identifier.encode()]
                         if offline and trained:
                             commands.append(b"")
-                        commands.extend([json.dumps([info]).encode(), b"", status, artifact, b""])
+                        commands.extend([json.dumps([info]).encode(), b"", status, artifact])
+                        if offline and trained and operation == "copy":
+                            commands.append(b"false")
+                        commands.append(b"")
                         with patch.object(run, "require_hosted_runner"), \
                                 patch.object(run, "command", side_effect=commands) as command:
                             with self.assertRaises(run.ProofFailure) as failure:
                                 run.run_container("private", offline, trained=trained,
                                                   model_directory="model" if offline and trained else None)
-                        self.assertEqual(failure.exception.report(), {
+                        expected = {
                             "passed": 0, "stage": 34, "error": 5, "cleanup_failed": 0,
                             "container_category": mode_category, "artifact_category": artifact_category,
                             "exit_category": exit_category,
-                        })
+                        }
+                        if offline and trained and operation == "copy":
+                            expected.update(oom_category=2, exit_detail=run.classify_exit_detail(status))
+                        self.assertEqual(failure.exception.report(), expected)
                         self.assertNotIn(secret, str(failure.exception.report()))
                         self.assertEqual(command.call_args_list[-1].args[:3], ("docker", "rm", "--force"))
 
@@ -371,6 +377,35 @@ class ProofTests(unittest.TestCase):
                                  ("137", 0), (None, 0), (True, 0)]:
             with self.subTest(status=status):
                 self.assertEqual(run.classify_exit(status), expected)
+
+    def test_trained_copy_failure_reports_only_fixed_oom_and_exit_details(self):
+        secret = "synthetic secret"
+        for status, detail in [(b"", 0), (b"0", 1), (b"137", 2), (b"139", 3),
+                               (b"143", 4), (b"1", 5)]:
+            for output, oom in [(b"true\n", 1), (b"false\n", 2), (secret.encode(), 0),
+                                (OSError(secret), 0)]:
+                with self.subTest(status=status, output=output), \
+                        patch.object(run, "command", side_effect=[OSError(secret), output]) as command:
+                    with self.assertRaises(run.ProofFailure) as failure:
+                        run.read_container_result("a" * 64, status, True, True)
+                    result = failure.exception.report()
+                    self.assertEqual((result["oom_category"], result["exit_detail"]), (oom, detail))
+                    self.assertEqual(result["artifact_category"], 1)
+                    self.assertNotIn(secret, str(result))
+                    self.assertEqual(command.call_args_list[1].args[0:4],
+                                     ("docker", "inspect", "--format", "{{json .State.OOMKilled}}"))
+
+    def test_oom_diagnostics_reject_partial_or_misplaced_categories(self):
+        for values in [
+            {"oom_category": 1}, {"exit_detail": 1},
+            {"oom_category": True, "exit_detail": 1}, {"oom_category": 3, "exit_detail": 1},
+            {"oom_category": 1, "exit_detail": 6},
+        ]:
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                run.ProofFailure(34, 5, container_category=3, artifact_category=1, exit_category=3, **values)
+        with self.assertRaises(ValueError):
+            run.ProofFailure(34, 5, container_category=3, artifact_category=2, exit_category=3,
+                             oom_category=1, exit_detail=2)
 
     def test_artifact_with_sensitive_field_is_rejected_without_exporting_it(self):
         secret = "synthetic secret"

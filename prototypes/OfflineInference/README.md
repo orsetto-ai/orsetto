@@ -33,6 +33,11 @@ ran, whether copying or validation failed, or its exit category. It does not
 establish whether the SDK initialized or inference occurred. The diagnostic
 categories below apply to future runs; they cannot classify this earlier result.
 
+The [diagnostic run](https://github.com/orsetto-ai/orsetto/actions/runs/53304942297)
+returned `{"artifact_category":1,"cleanup_failed":0,"container_category":3,"error":5,"exit_category":3,"passed":0,"stage":34}`.
+The trained container's result copy failed after a signal-like exit; this does
+not identify the cause or establish whether inference occurred.
+
 The connected preparation process will fetch exactly these public files with
 no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:
 ordinary files to the exact pinned Hugging Face resolve-cache path, LFS files
@@ -435,8 +440,8 @@ exception contents are not inspected. Absence of either field does not identify 
 Stage 5 also includes checks outside `CreateAsync`, and the earlier 5/4 result
 contained no SDK category and cannot be retrospectively classified.
 
-For a host stage-34/error-5 failure, the runner will additionally emit only
-three fixed numeric categories:
+For a host stage-34/error-5 failure, the runner will additionally emit fixed
+numeric categories:
 
 | Field | Values |
 | --- | --- |
@@ -444,9 +449,16 @@ three fixed numeric categories:
 | `artifact_category` | **1** Docker copy command failed, timed out or could not start; **2** copied data failed parsing or validation |
 | `exit_category` | **0** unavailable or unrecognized; **1** zero; **2** nonzero 1–127; **3** 128–255, conventionally signal-like |
 
+For a trained-container copy failure only, `exit_detail` will be **0** unknown,
+**1** zero, **2** 137, **3** 139, **4** other signal-like, or **5** other
+nonzero. `oom_category` will be **1** when Docker reports `OOMKilled=true`,
+**2** when it reports false, or **0** when inspection fails or is unrecognized.
+The inspection will request only this Boolean after the container exits.
+
 These are classifications, not raw exit codes or exception details. Category 3
 does not prove a signal or OOM kill: a process can explicitly return a value in
-that range, and OOM behavior can differ. The runner does not inspect OOM state.
+that range, and OOM behavior can differ. A false OOM flag does not exclude
+memory pressure; a true flag does not prove why the result copy failed.
 An exit category of 1 does not make an invalid or missing artifact successful.
 Copy failure does not prove a file was absent; a validation failure may also
 reflect a parser defect. Stage 34 follows a completed Docker wait but can occur

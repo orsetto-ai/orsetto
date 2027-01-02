@@ -47,7 +47,8 @@ HOST_STAGES = {20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36, 40, 41}
 
 class ProofFailure(ValueError):
     def __init__(self, stage, error, sdk_error_category=None, managed_error_category=None, *,
-                 container_category=None, artifact_category=None, exit_category=None):
+                 container_category=None, artifact_category=None, exit_category=None,
+                 oom_category=None, exit_detail=None):
         require(stage in NATIVE_FAILURE_STAGES | HOST_STAGES | {1})
         require(error in {1, 2, 3, 4, 5, 6, 7})
         require(sdk_error_category is None or (stage == 5 and error == 4 and type(sdk_error_category) is int
@@ -60,6 +61,10 @@ class ProofFailure(ValueError):
             and all(type(value) is int for value in diagnostics)
             and container_category in {1, 2, 3} and artifact_category in {1, 2}
             and exit_category in {0, 1, 2, 3}))
+        require((oom_category is None and exit_detail is None) or (
+            stage == 34 and error == 5 and container_category == 3 and artifact_category == 1
+            and type(oom_category) is int and oom_category in {0, 1, 2}
+            and type(exit_detail) is int and exit_detail in {0, 1, 2, 3, 4, 5}))
         super().__init__("Proof failed.")
         self.stage, self.error, self.cleanup_failed = int(stage), int(error), False
         self.sdk_error_category = sdk_error_category
@@ -67,6 +72,8 @@ class ProofFailure(ValueError):
         self.container_category = container_category
         self.artifact_category = artifact_category
         self.exit_category = exit_category
+        self.oom_category = oom_category
+        self.exit_detail = exit_detail
 
     def report(self):
         result = {"passed": 0, "stage": self.stage, "error": self.error,
@@ -78,6 +85,8 @@ class ProofFailure(ValueError):
         if self.container_category is not None:
             result.update(container_category=self.container_category, artifact_category=self.artifact_category,
                           exit_category=self.exit_category)
+        if self.oom_category is not None:
+            result.update(oom_category=self.oom_category, exit_detail=self.exit_detail)
         return result
 
 
@@ -298,6 +307,27 @@ def classify_exit(status):
     return 2 if value < 128 else 3
 
 
+def classify_exit_detail(status):
+    category = classify_exit(status)
+    if category == 0:
+        return 0
+    if category == 1:
+        return 1
+    if status == b"137":
+        return 2
+    if status == b"139":
+        return 3
+    return 4 if category == 3 else 5
+
+
+def inspect_oom(identifier):
+    try:
+        value = command("docker", "inspect", "--format", "{{json .State.OOMKilled}}", identifier, timeout=30).strip()
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    return {b"true": 1, b"false": 2}.get(value, 0)
+
+
 def read_container_result(identifier, exit_code, offline, trained):
     categories = {
         "container_category": 1 if not offline else (3 if trained else 2),
@@ -306,6 +336,8 @@ def read_container_result(identifier, exit_code, offline, trained):
     try:
         archive = command("docker", "cp", f"{identifier}:/state/result.json", "-", timeout=30)
     except Exception:
+        if offline and trained:
+            categories.update(oom_category=inspect_oom(identifier), exit_detail=classify_exit_detail(exit_code))
         raise ProofFailure(34, 5, artifact_category=1, **categories) from None
     try:
         return read_result(archive, offline, trained)
