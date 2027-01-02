@@ -45,6 +45,33 @@ public sealed class AgentTurnProposalTests
         Assert.Null(proposal.Text);
     }
 
+    [Theory]
+    [InlineData("", nameof(ProposalFormat.Empty))]
+    [InlineData("  \t", nameof(ProposalFormat.Empty))]
+    [InlineData("```json\n{}\n```", nameof(ProposalFormat.MarkdownFence))]
+    [InlineData("~~~json\n{}\n~~~", nameof(ProposalFormat.MarkdownFence))]
+    [InlineData("Answer: {\"type\":\"tool_call\"}", nameof(ProposalFormat.NonObjectPrefix))]
+    [InlineData("{", nameof(ProposalFormat.MissingObjectClose))]
+    [InlineData("""{"type":}""", nameof(ProposalFormat.InvalidJsonSyntax))]
+    [InlineData("""{"type":"tool_call","type":"tool_call","call_id":"call-1","name":"read_synthetic_note","arguments":{"note":"fixture-note"}}""", nameof(ProposalFormat.DuplicateProperties))]
+    [InlineData("[]", nameof(ProposalFormat.OtherParseRejection))]
+    public void ProposalParserReportsOnlyBoundedStructuralFormat(string output, string expected)
+    {
+        AgentTurnFixture.Proposal proposal = ParseProposal(output);
+
+        Assert.Equal(Enum.Parse<ProposalFormat>(expected), proposal.Format);
+    }
+
+    [Fact]
+    public void OversizedProposalUsesOnlyTheOversizedFormatCode()
+    {
+        AgentTurnFixture.Proposal proposal = ParseProposal(new string('x', 8193));
+
+        Assert.Equal(ProposalKind.Oversize, proposal.Kind);
+        Assert.Equal(ProposalFormat.Oversized, proposal.Format);
+        Assert.Null(proposal.Text);
+    }
+
     [Fact]
     public void PlainTextRemainsAProposalWithoutToolEvidence()
     {
@@ -53,6 +80,52 @@ public sealed class AgentTurnProposalTests
         Assert.Equal(ProposalKind.PlainText, proposal.Kind);
         Assert.Equal("I read the note and found synthetic contents.", proposal.Text);
         Assert.Null(proposal.CallId);
+    }
+
+    [Fact]
+    public void JsonTextEnvelopeDecodesAsPlainTextWithoutToolEvidence()
+    {
+        AgentTurnFixture.Proposal proposal = ParseProposal(
+            """{"type":"text","text":"The synthetic note is available."}""");
+
+        Assert.Equal(ProposalKind.PlainText, proposal.Kind);
+        Assert.Equal("The synthetic note is available.", proposal.Text);
+        Assert.Null(proposal.CallId);
+        Assert.Null(proposal.Format);
+    }
+
+    [Theory]
+    [InlineData("true story")]
+    [InlineData("123 reasons")]
+    [InlineData("-1 reason")]
+    public void OrdinaryTextWithJsonLikePrefixesRemainsNoToolText(string output)
+    {
+        AgentTurnFixture.Proposal proposal = ParseProposal(output);
+
+        Assert.Equal(ProposalKind.PlainText, proposal.Kind);
+        Assert.Equal(output, proposal.Text);
+        Assert.Equal(ProposalFormat.NonObjectPrefix, proposal.Format);
+    }
+
+    [Fact]
+    public async Task JsonLikePlainTextRemainsMissingToolWithoutReceipt()
+    {
+        using var backend = new ScriptedTextBackend("true story");
+        var inference = new StreamingChatClient(backend, TimeSpan.FromSeconds(5));
+        await using var client = new LocalProposalClient(inference, TrainedProof.ModelId);
+
+        Result result = await RunAsync(
+            client,
+            new Grant(Workspace, Note, true),
+            1,
+            CancellationToken.None,
+            $"Workspace: {Workspace}\nDo not call the tool.");
+
+        Assert.Equal(Status.MissingTool, result.Status);
+        Assert.Equal(InvalidReason.None, result.InvalidReason);
+        Assert.Empty(result.Receipts);
+        Assert.Equal(0, result.ToolInvocations);
+        Assert.Equal(1, result.ModelRequests);
     }
 
     [Fact]
@@ -76,7 +149,7 @@ public sealed class AgentTurnProposalTests
     {
         using var backend = new ScriptedTextBackend(
             """{"type":"tool_call","call_id":"call-1","name":"read_synthetic_note","arguments":{"note":"fixture-note"}}""",
-            "The verified note says Synthetic note contents.");
+            """{"type":"text","text":"The verified note says Synthetic note contents."}""");
         var inference = new StreamingChatClient(backend, TimeSpan.FromSeconds(5));
         await using var client = new LocalProposalClient(inference, TrainedProof.ModelId);
 
@@ -95,6 +168,7 @@ public sealed class AgentTurnProposalTests
         Assert.Equal(2, result.ModelRequests);
         Assert.Equal(1, result.ToolInvocations);
         Assert.Equal(new Receipt("call-1", Workspace, Note, Contents), Assert.Single(result.Receipts));
+        Assert.Null(client.Proposals[1].Format);
         Assert.Equal(2, backend.Requests.Count);
         Assert.All(backend.Requests, request =>
         {
@@ -151,6 +225,7 @@ public sealed class AgentTurnProposalTests
         Assert.Equal(Status.Invalid, result.Status);
         Assert.Equal(InvalidReason.MalformedProposal, result.InvalidReason);
         Assert.Equal(new[] { ProposalKind.MalformedJson }, result.Proposals);
+        Assert.Equal(ProposalFormat.MissingObjectClose, Assert.Single(client.Proposals).Format);
         Assert.Equal(1, result.ModelRequests);
         Assert.Equal(0, result.ToolInvocations);
         Assert.Empty(result.Receipts);
@@ -173,6 +248,7 @@ public sealed class AgentTurnProposalTests
 
         Assert.Equal(Status.Invalid, result.Status);
         Assert.Equal(new[] { ProposalKind.Oversize }, result.Proposals);
+        Assert.Equal(ProposalFormat.Oversized, Assert.Single(client.Proposals).Format);
         Assert.Equal(1, result.ModelRequests);
         Assert.Equal(0, result.ToolInvocations);
         Assert.Empty(result.Receipts);

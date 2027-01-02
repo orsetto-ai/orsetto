@@ -49,6 +49,14 @@ is claimed. Failure-only bounded case/reason diagnostics will distinguish the
 next investigation without exporting model output. Native acceptance remains
 unverified.
 
+The [case-classified run](https://github.com/orsetto-ai/orsetto/actions/runs/53322921521)
+at `99091447efe9c5b26df509ebd2190206ac34504e` returned
+`{"agent_case":1,"agent_failure":2,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`:
+the valid case failed proposal parsing. The complete fake-backend client chain
+passed separately; it did not reproduce this native failure. An optional bounded
+format category will identify the structural rejection inside confinement
+without exporting text or relaxing JSON validation.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not

@@ -27,6 +27,11 @@ internal static class AgentTurnFixture
     {
         ToolCall, PlainText, MalformedJson, DuplicateField, InvalidEnvelope, MalformedArguments, Oversize
     }
+    internal enum ProposalFormat
+    {
+        Empty = 1, MarkdownFence = 2, NonObjectPrefix = 3, MissingObjectClose = 4,
+        InvalidJsonSyntax = 5, DuplicateProperties = 6, Oversized = 7, OtherParseRejection = 8
+    }
 
     internal sealed record Receipt(string CallId, string Workspace, string Note, string Result);
     internal sealed record Result(
@@ -37,7 +42,9 @@ internal static class AgentTurnFixture
         int ModelRequests,
         int ToolInvocations,
         IReadOnlyList<ProposalKind> Proposals);
-    internal sealed record Proposal(ProposalKind Kind, string? Text, string? CallId, string? Name, string? Note);
+    internal sealed record Proposal(
+        ProposalKind Kind, string? Text, string? CallId, string? Name, string? Note,
+        ProposalFormat? Format = null);
 
     internal sealed class Grant(string workspace, string note, bool allowed)
     {
@@ -101,7 +108,13 @@ internal static class AgentTurnFixture
         string modelId = client is LocalProposalClient native ? native.ModelId : Model;
         string instructions = client is LocalProposalClient protocol ? LocalProposalClient.Instructions : Instructions;
         var declaration = new Declaration();
-        var options = new ChatOptions { ModelId = modelId, Instructions = instructions, Tools = [declaration] };
+        var options = new ChatOptions
+        {
+            ModelId = modelId,
+            Instructions = instructions,
+            Tools = [declaration],
+            ResponseFormat = client is LocalProposalClient ? ChatResponseFormat.Json : null
+        };
         var agent = new ChatClientAgent(client, new ChatClientAgentOptions
         {
             Name = agentName,
@@ -191,18 +204,21 @@ internal static class AgentTurnFixture
     {
         ArgumentNullException.ThrowIfNull(output);
         if (output.Length > 8192)
-            return new(ProposalKind.Oversize, null, null, null, null);
+            return new(ProposalKind.Oversize, null, null, null, null, ProposalFormat.Oversized);
 
         string candidate = output.Trim();
         if (candidate.Length == 0)
-            return new(ProposalKind.PlainText, output, null, null, null);
+            return new(ProposalKind.PlainText, output, null, null, null, ProposalFormat.Empty);
+        if (candidate.StartsWith("```", StringComparison.Ordinal) ||
+            candidate.StartsWith("~~~", StringComparison.Ordinal))
+            return new(ProposalKind.PlainText, output, null, null, null, ProposalFormat.MarkdownFence);
 
         char first = candidate[0];
         if (first is not ('{' or '[' or '"' or '-' or >= '0' and <= '9') &&
             !candidate.StartsWith("true", StringComparison.Ordinal) &&
             !candidate.StartsWith("false", StringComparison.Ordinal) &&
             !candidate.StartsWith("null", StringComparison.Ordinal))
-            return new(ProposalKind.PlainText, output, null, null, null);
+            return new(ProposalKind.PlainText, output, null, null, null, ProposalFormat.NonObjectPrefix);
 
         JsonDocument document;
         try
@@ -216,44 +232,90 @@ internal static class AgentTurnFixture
         }
         catch (JsonException)
         {
-            return new(ProposalKind.MalformedJson, null, null, null, null);
+            if (candidate[0] != '{')
+                return new(ProposalKind.PlainText, output, null, null, null, ProposalFormat.NonObjectPrefix);
+            ProposalFormat format = HasUnclosedJsonStructure(candidate)
+                ? ProposalFormat.MissingObjectClose
+                : ProposalFormat.InvalidJsonSyntax;
+            return new(ProposalKind.MalformedJson, null, null, null, null, format);
         }
 
         using (document)
         {
             if (document.RootElement.ValueKind != JsonValueKind.Object)
-                return new(ProposalKind.InvalidEnvelope, null, null, null, null);
+                return new(ProposalKind.InvalidEnvelope, null, null, null, null, ProposalFormat.OtherParseRejection);
 
             Dictionary<string, JsonElement> fields = [];
             foreach (var property in document.RootElement.EnumerateObject())
             {
                 if (!fields.TryAdd(property.Name, property.Value))
-                    return new(ProposalKind.DuplicateField, null, null, null, null);
+                    return new(ProposalKind.DuplicateField, null, null, null, null, ProposalFormat.DuplicateProperties);
+            }
+            if (!ReadString(fields, "type", out string type))
+                return new(ProposalKind.InvalidEnvelope, null, null, null, null, ProposalFormat.OtherParseRejection);
+            if (type == "text")
+            {
+                if (!fields.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(["type", "text"]) ||
+                    !ReadString(fields, "text", out string text))
+                    return new(ProposalKind.InvalidEnvelope, null, null, null, null, ProposalFormat.OtherParseRejection);
+                return new(
+                    ProposalKind.PlainText,
+                    text,
+                    null,
+                    null,
+                    null,
+                    string.IsNullOrWhiteSpace(text) ? ProposalFormat.Empty : null);
             }
             if (!fields.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(["type", "call_id", "name", "arguments"]) ||
-                !ReadString(fields, "type", out string type) || type != "tool_call" ||
+                type != "tool_call" ||
                 !ReadString(fields, "call_id", out string callId) || string.IsNullOrWhiteSpace(callId) ||
                 callId.Length > 64 || callId.Any(char.IsControl) ||
                 !ReadString(fields, "name", out string name) || string.IsNullOrWhiteSpace(name) ||
                 name.Length > 64 || name.Any(char.IsControl))
-                return new(ProposalKind.InvalidEnvelope, null, null, null, null);
+                return new(ProposalKind.InvalidEnvelope, null, null, null, null, ProposalFormat.OtherParseRejection);
 
             JsonElement arguments = fields["arguments"];
             if (arguments.ValueKind != JsonValueKind.Object)
-                return new(ProposalKind.MalformedArguments, null, null, null, null);
+                return new(ProposalKind.MalformedArguments, null, null, null, null, ProposalFormat.OtherParseRejection);
             Dictionary<string, JsonElement> argumentFields = [];
             foreach (var property in arguments.EnumerateObject())
             {
                 if (!argumentFields.TryAdd(property.Name, property.Value))
-                    return new(ProposalKind.DuplicateField, null, null, null, null);
+                    return new(ProposalKind.DuplicateField, null, null, null, null, ProposalFormat.DuplicateProperties);
             }
             if (argumentFields.Count != 1 || !argumentFields.TryGetValue("note", out JsonElement noteValue) ||
                 noteValue.ValueKind != JsonValueKind.String)
-                return new(ProposalKind.MalformedArguments, null, null, null, null);
+                return new(ProposalKind.MalformedArguments, null, null, null, null, ProposalFormat.OtherParseRejection);
 
             string note = noteValue.GetString() ?? string.Empty;
             return new(ProposalKind.ToolCall, null, callId, name, note);
         }
+    }
+
+    private static bool HasUnclosedJsonStructure(string candidate)
+    {
+        int objectDepth = 0;
+        int arrayDepth = 0;
+        bool inString = false;
+        bool escaped = false;
+        foreach (char character in candidate)
+        {
+            if (inString)
+            {
+                if (escaped) escaped = false;
+                else if (character == '\\') escaped = true;
+                else if (character == '"') inString = false;
+                continue;
+            }
+
+            if (character == '"') inString = true;
+            else if (character == '{') objectDepth++;
+            else if (character == '}') objectDepth--;
+            else if (character == '[') arrayDepth++;
+            else if (character == ']') arrayDepth--;
+        }
+
+        return inString || objectDepth > 0 || arrayDepth > 0;
     }
 
     private static bool ReadString(Dictionary<string, JsonElement> fields, string name, out string value)
@@ -300,11 +362,11 @@ internal static class AgentTurnFixture
     {
         internal const string AgentName = "orsetto-local-agent-turn";
         internal const string Instructions =
-            "For each request, return either plain text with no tool action, or exactly one JSON object " +
-            "with fields type, call_id, name, arguments. A tool proposal uses type tool_call and arguments " +
-            "containing only the string field note. Use the offered read_synthetic_note tool only when the " +
-            "request asks you to read; after an actual tool result, answer in plain text unless the request " +
-            "explicitly asks for a repeated call.";
+            "For each request, return exactly one JSON object. For a tool proposal use fields type, call_id, " +
+            "name, arguments with type tool_call and arguments containing only the string field note. " +
+            "For a no-tool answer use exactly fields type and text with type text. Use the offered " +
+            "read_synthetic_note tool only when the request asks you to read; after an actual tool result, " +
+            "answer in the text envelope unless the request explicitly asks for a repeated call.";
         private const string Protocol = "orsetto.agent-turn-proposal.v1";
         private const int MaximumHistoryMessages = 5;
         private readonly List<Proposal> proposals = [];
@@ -389,13 +451,18 @@ internal static class AgentTurnFixture
                 await inference.WhenIdleAsync().WaitAsync(TrainedProof.TurnLimit, cancellationToken);
                 string output = outputBuilder.ToString();
                 Proposal proposal = oversized
-                    ? new Proposal(ProposalKind.Oversize, null, null, null, null)
+                    ? new Proposal(ProposalKind.Oversize, null, null, null, null, ProposalFormat.Oversized)
                     : ParseProposal(output);
                 Proposal evidence = proposal with { Text = null };
                 LastProposal = evidence;
                 proposals.Add(evidence);
                 if (proposal.Kind != ProposalKind.ToolCall)
-                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, [new TextContent(output)]));
+                {
+                    string text = proposal.Kind == ProposalKind.PlainText
+                        ? proposal.Text ?? string.Empty
+                        : output;
+                    return new ChatResponse(new ChatMessage(ChatRole.Assistant, [new TextContent(text)]));
+                }
 
                 var call = new FunctionCallContent(proposal.CallId!, proposal.Name!,
                     new Dictionary<string, object?> { ["note"] = proposal.Note });
@@ -440,7 +507,8 @@ internal static class AgentTurnFixture
                 options.ConversationId is not null || options.Temperature is not null ||
                 options.MaxOutputTokens is not null || options.TopP is not null || options.TopK is not null ||
                 options.FrequencyPenalty is not null || options.PresencePenalty is not null ||
-                options.Seed is not null || options.Reasoning is not null || options.ResponseFormat is not null ||
+                options.Seed is not null || options.Reasoning is not null ||
+                options.ResponseFormat != ChatResponseFormat.Json ||
                 options.StopSequences is { Count: > 0 } || options.AllowMultipleToolCalls is not null ||
                 options.ToolMode is not null || options.AllowBackgroundResponses is not null ||
                 options.ContinuationToken is not null || options.RawRepresentationFactory is not null ||
@@ -512,9 +580,11 @@ internal static class AgentTurnFixture
                     result = call.Result
                 }).ToArray()
             };
-            return "Follow the fixed protocol and return exactly one complete response. " +
-                "For a tool proposal return only one JSON object with exactly the keys " +
-                "type,call_id,name,arguments; arguments must be an object containing only note as a string. " +
+            return "Follow the fixed protocol and return exactly one complete JSON object. " +
+                "For a tool proposal return one object with exactly the keys " +
+                "type,call_id,name,arguments; type must be tool_call and arguments must be an object " +
+                "containing only note as a string. For a no-tool answer return one object with exactly " +
+                "the keys type,text and type must be text. " +
                 "Do not claim a tool result unless verified_tool_receipts contains it. " +
                 JsonSerializer.Serialize(data);
         }

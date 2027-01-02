@@ -17,16 +17,23 @@ public sealed class LocalAgentProofDiagnosticsTests
     [InlineData(6, 8)]
     public void FailureDiagnosticsContainOnlyBoundedNumericFields(int caseNumber, int failureNumber)
     {
-        var result = new Dictionary<string, double>();
+        var result = new Dictionary<string, double> { ["agent_format"] = 99 };
 
         LocalAgentProof.RecordFailure(
             result,
             (LocalAgentProof.AgentCase)caseNumber,
-            (LocalAgentProof.AgentFailure)failureNumber);
+            (LocalAgentProof.AgentFailure)failureNumber,
+            failureNumber == (int)LocalAgentProof.AgentFailure.ProposalParse
+                ? AgentTurnFixture.ProposalFormat.OtherParseRejection
+                : null);
 
-        Assert.Equal(2, result.Count);
+        Assert.Equal(failureNumber == (int)LocalAgentProof.AgentFailure.ProposalParse ? 3 : 2, result.Count);
         Assert.Equal(caseNumber, result["agent_case"]);
         Assert.Equal(failureNumber, result["agent_failure"]);
+        if (failureNumber == (int)LocalAgentProof.AgentFailure.ProposalParse)
+            Assert.Equal((int)AgentTurnFixture.ProposalFormat.OtherParseRejection, result["agent_format"]);
+        else
+            Assert.DoesNotContain("agent_format", result.Keys);
     }
 
     [Fact]
@@ -58,10 +65,25 @@ public sealed class LocalAgentProofDiagnosticsTests
     }
 
     [Fact]
+    public void LocalAgentNativeOptionsRequestOnlyGenericJsonObjects()
+    {
+        var options = LocalAgentProof.CreateJsonObjectRequestOptions();
+
+        Assert.Equal(256, options.Search.MaxOutputTokens);
+        Assert.False(options.Search.DoSample);
+        Assert.Equal(2, options.AdditionalOptions.Count);
+        Assert.Equal("json_schema", options.AdditionalOptions["guidance_type"]);
+        Assert.Equal("""{"type":"object"}""", options.AdditionalOptions["guidance_data"]);
+        Assert.DoesNotContain(AgentTurnFixture.Tool, options.AdditionalOptions["guidance_data"]);
+        Assert.DoesNotContain(AgentTurnFixture.Note, options.AdditionalOptions["guidance_data"]);
+    }
+
+    [Fact]
     public void MalformedProposalIsClassifiedAsParseFailure()
     {
         AgentTurnFixture.Proposal malformed = new(
-            AgentTurnFixture.ProposalKind.MalformedJson, null, null, null, null);
+            AgentTurnFixture.ProposalKind.MalformedJson, null, null, null, null,
+            AgentTurnFixture.ProposalFormat.MissingObjectClose);
         AgentTurnFixture.Result turn = Turn(
             AgentTurnFixture.Status.Invalid,
             AgentTurnFixture.InvalidReason.MalformedProposal,
@@ -75,6 +97,84 @@ public sealed class LocalAgentProofDiagnosticsTests
             1, 1, [ValidProposal()], [ValidReceipt()]);
 
         Assert.Equal(LocalAgentProof.AgentFailure.ProposalParse, failure);
+        Assert.Equal(
+            AgentTurnFixture.ProposalFormat.MissingObjectClose,
+            LocalAgentProof.ClassifyProposalFormat(turn, [malformed], [ValidProposal()]));
+    }
+
+    [Theory]
+    [InlineData((int)AgentTurnFixture.ProposalFormat.MarkdownFence)]
+    [InlineData((int)AgentTurnFixture.ProposalFormat.NonObjectPrefix)]
+    public void ToolProposalWithNonObjectOutputReportsItsBoundedFormat(int formatNumber)
+    {
+        AgentTurnFixture.ProposalFormat format = (AgentTurnFixture.ProposalFormat)formatNumber;
+        AgentTurnFixture.Proposal actual = new(
+            AgentTurnFixture.ProposalKind.PlainText, null, null, null, null, format);
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.MissingTool,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.PlainText],
+            1,
+            0,
+            []);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn, [actual], AgentTurnFixture.Status.Success, AgentTurnFixture.InvalidReason.None,
+            1, 1, [ValidProposal()], [ValidReceipt()]);
+
+        Assert.Equal(LocalAgentProof.AgentFailure.ProposalParse, failure);
+        Assert.Equal(
+            format,
+            LocalAgentProof.ClassifyProposalFormat(turn, [actual], [ValidProposal()]));
+    }
+
+    [Fact]
+    public void OrdinaryPlainTextRemainsMissingToolRatherThanParseSuccess()
+    {
+        AgentTurnFixture.Proposal actual = new(
+            AgentTurnFixture.ProposalKind.PlainText, null, null, null, null,
+            AgentTurnFixture.ProposalFormat.NonObjectPrefix);
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.MissingTool,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.PlainText],
+            1,
+            0,
+            []);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn, [actual], AgentTurnFixture.Status.MissingTool, AgentTurnFixture.InvalidReason.None,
+            1, 0, [new(AgentTurnFixture.ProposalKind.PlainText, null, null, null, null)], []);
+
+        Assert.Null(failure);
+        Assert.Equal(AgentTurnFixture.ProposalFormat.NonObjectPrefix, actual.Format);
+        Assert.Empty(turn.Receipts);
+    }
+
+    [Fact]
+    public void EmptyResponseIsClassifiedAsParseFailureWithEmptyFormat()
+    {
+        AgentTurnFixture.Proposal actual = new(
+            AgentTurnFixture.ProposalKind.PlainText, null, null, null, null,
+            AgentTurnFixture.ProposalFormat.Empty);
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Empty,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.PlainText],
+            1,
+            0,
+            []);
+        AgentTurnFixture.Proposal expected = new(
+            AgentTurnFixture.ProposalKind.PlainText, null, null, null, null);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn, [actual], AgentTurnFixture.Status.Empty, AgentTurnFixture.InvalidReason.None,
+            1, 0, [expected], []);
+
+        Assert.Equal(LocalAgentProof.AgentFailure.ProposalParse, failure);
+        Assert.Equal(
+            AgentTurnFixture.ProposalFormat.Empty,
+            LocalAgentProof.ClassifyProposalFormat(turn, [actual], [expected]));
     }
 
     [Fact]
@@ -165,6 +265,58 @@ public sealed class LocalAgentProofDiagnosticsTests
         Assert.Equal(
             LocalAgentProof.AgentFailure.Unexpected,
             LocalAgentProof.ClassifyException(true, new InvalidOperationException("synthetic prompt")));
+    }
+
+    [Fact]
+    public async Task CaseAndCleanupFailuresKeepStageDiagnosticsAndBothExceptions()
+    {
+        Dictionary<string, double> result = new()
+        {
+            ["stage"] = 17,
+            ["agent_case"] = (int)LocalAgentProof.AgentCase.Valid,
+            ["agent_failure"] = (int)LocalAgentProof.AgentFailure.ProposalParse,
+            ["agent_format"] = (int)AgentTurnFixture.ProposalFormat.InvalidJsonSyntax
+        };
+        InvalidOperationException operationFailure = new("synthetic operation");
+        IOException cleanupFailure = new("synthetic cleanup");
+
+        AggregateException failure = await Assert.ThrowsAsync<AggregateException>(() =>
+            TrainedProof.CompleteWithCleanupAsync(
+                Task.FromException(operationFailure),
+                () =>
+                {
+                    LocalAgentProof.FinalizeCleanupResult(result, 17, operationFailed: true, cleanupFailed: true);
+                    return Task.FromException(cleanupFailure);
+                }));
+
+        Assert.Equal(17, result["stage"]);
+        Assert.Equal((int)LocalAgentProof.AgentCase.Valid, result["agent_case"]);
+        Assert.Equal((int)LocalAgentProof.AgentFailure.ProposalParse, result["agent_failure"]);
+        Assert.Equal((int)AgentTurnFixture.ProposalFormat.InvalidJsonSyntax, result["agent_format"]);
+        Assert.Contains(operationFailure, failure.InnerExceptions);
+        Assert.Contains(cleanupFailure, failure.InnerExceptions);
+    }
+
+    [Fact]
+    public async Task CleanupOnlyFailureUsesCleanupStageWithoutCaseDiagnostics()
+    {
+        Dictionary<string, double> result = new() { ["stage"] = 17 };
+        IOException cleanupFailure = new("synthetic cleanup");
+
+        IOException failure = await Assert.ThrowsAsync<IOException>(() =>
+            TrainedProof.CompleteWithCleanupAsync(
+                Task.CompletedTask,
+                () =>
+                {
+                    LocalAgentProof.FinalizeCleanupResult(result, 17, operationFailed: false, cleanupFailed: true);
+                    return Task.FromException(cleanupFailure);
+                }));
+
+        Assert.Same(cleanupFailure, failure);
+        Assert.Equal(18, result["stage"]);
+        Assert.DoesNotContain("agent_case", result.Keys);
+        Assert.DoesNotContain("agent_failure", result.Keys);
+        Assert.DoesNotContain("agent_format", result.Keys);
     }
 
     private static AgentTurnFixture.Proposal ValidProposal() =>

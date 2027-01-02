@@ -24,14 +24,13 @@ internal static class LocalAgentProof
         IReadOnlyList<AgentTurnFixture.Proposal> expectedProposals,
         IReadOnlyList<AgentTurnFixture.Receipt> expectedReceipts)
     {
-        if (turn.Proposals.Any(kind => kind is not
-                (AgentTurnFixture.ProposalKind.ToolCall or AgentTurnFixture.ProposalKind.PlainText)) ||
-            observedProposals.Any(proposal => proposal.Kind is not
+        if (ClassifyProposalFormat(turn, observedProposals, expectedProposals) is not null ||
+            turn.Proposals.Any(kind => kind is not
                 (AgentTurnFixture.ProposalKind.ToolCall or AgentTurnFixture.ProposalKind.PlainText)))
             return AgentFailure.ProposalParse;
 
         if (!turn.Proposals.SequenceEqual(expectedProposals.Select(proposal => proposal.Kind)) ||
-            !observedProposals.SequenceEqual(expectedProposals))
+            !ProposalsMatch(observedProposals, expectedProposals))
             return AgentFailure.ProposalWitness;
 
         if (turn.Status != expectedStatus || turn.InvalidReason != expectedReason)
@@ -46,6 +45,74 @@ internal static class LocalAgentProof
         return null;
     }
 
+    internal static AgentTurnFixture.ProposalFormat? ClassifyProposalFormat(
+        AgentTurnFixture.Result turn,
+        IReadOnlyList<AgentTurnFixture.Proposal> observedProposals,
+        IReadOnlyList<AgentTurnFixture.Proposal> expectedProposals)
+    {
+        ArgumentNullException.ThrowIfNull(turn);
+        ArgumentNullException.ThrowIfNull(observedProposals);
+        ArgumentNullException.ThrowIfNull(expectedProposals);
+
+        for (int index = 0; index < observedProposals.Count; index++)
+        {
+            AgentTurnFixture.Proposal proposal = observedProposals[index];
+            if (proposal.Kind is not
+                    (AgentTurnFixture.ProposalKind.ToolCall or AgentTurnFixture.ProposalKind.PlainText))
+                return proposal.Format ?? AgentTurnFixture.ProposalFormat.OtherParseRejection;
+            if (proposal.Format == AgentTurnFixture.ProposalFormat.Empty)
+                return AgentTurnFixture.ProposalFormat.Empty;
+            if (index < expectedProposals.Count &&
+                expectedProposals[index].Kind == AgentTurnFixture.ProposalKind.ToolCall &&
+                proposal.Kind == AgentTurnFixture.ProposalKind.PlainText &&
+                proposal.Format is AgentTurnFixture.ProposalFormat.MarkdownFence or
+                    AgentTurnFixture.ProposalFormat.NonObjectPrefix)
+                return proposal.Format;
+        }
+
+        return turn.Proposals.Any(kind => kind is not
+            (AgentTurnFixture.ProposalKind.ToolCall or AgentTurnFixture.ProposalKind.PlainText))
+            ? AgentTurnFixture.ProposalFormat.OtherParseRejection
+            : null;
+    }
+
+    internal static void FinalizeCleanupResult(
+        Dictionary<string, double> result,
+        double primaryStage,
+        bool operationFailed,
+        bool cleanupFailed)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (!cleanupFailed)
+        {
+            if (operationFailed) result["stage"] = primaryStage;
+            return;
+        }
+
+        bool preserveAgentFailure = operationFailed &&
+            primaryStage == 17 &&
+            result.ContainsKey("agent_case") &&
+            result.ContainsKey("agent_failure");
+        result["stage"] = preserveAgentFailure ? primaryStage : 18;
+        if (!preserveAgentFailure)
+        {
+            result.Remove("agent_case");
+            result.Remove("agent_failure");
+            result.Remove("agent_format");
+        }
+    }
+
+    // The native ChatSession JSON-object guidance stays generic so the dispatcher can witness invalid names/arguments.
+    internal static RequestOptions CreateJsonObjectRequestOptions() => new()
+    {
+        Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false },
+        AdditionalOptions = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["guidance_type"] = "json_schema",
+            ["guidance_data"] = """{"type":"object"}"""
+        }
+    };
+
     internal static AgentFailure ClassifyException(bool bindingValidated, Exception failure)
     {
         ArgumentNullException.ThrowIfNull(failure);
@@ -55,13 +122,48 @@ internal static class LocalAgentProof
             : AgentFailure.Unexpected;
     }
 
-    internal static void RecordFailure(Dictionary<string, double> result, AgentCase agentCase, AgentFailure failure)
+    internal static void RecordFailure(
+        Dictionary<string, double> result,
+        AgentCase agentCase,
+        AgentFailure failure,
+        AgentTurnFixture.ProposalFormat? format = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         if (!Enum.IsDefined(agentCase)) throw new ArgumentOutOfRangeException(nameof(agentCase));
         if (!Enum.IsDefined(failure)) throw new ArgumentOutOfRangeException(nameof(failure));
+        result.Remove("agent_format");
+        if (failure == AgentFailure.ProposalParse)
+        {
+            format ??= AgentTurnFixture.ProposalFormat.OtherParseRejection;
+            if (!Enum.IsDefined(format.Value)) throw new ArgumentOutOfRangeException(nameof(format));
+            result["agent_format"] = (int)format.Value;
+        }
+        else if (format is not null)
+        {
+            throw new ArgumentException("Proposal format is only valid for a proposal parse failure.", nameof(format));
+        }
         result["agent_case"] = (int)agentCase;
         result["agent_failure"] = (int)failure;
+    }
+
+    private static bool ProposalsMatch(
+        IReadOnlyList<AgentTurnFixture.Proposal> actual,
+        IReadOnlyList<AgentTurnFixture.Proposal> expected)
+    {
+        if (actual.Count != expected.Count) return false;
+        for (int index = 0; index < actual.Count; index++)
+        {
+            AgentTurnFixture.Proposal actualProposal = actual[index];
+            AgentTurnFixture.Proposal expectedProposal = expected[index];
+            if (actualProposal.Kind != expectedProposal.Kind) return false;
+            if (expectedProposal.Kind == AgentTurnFixture.ProposalKind.ToolCall &&
+                (actualProposal.CallId != expectedProposal.CallId ||
+                 actualProposal.Name != expectedProposal.Name ||
+                 actualProposal.Note != expectedProposal.Note))
+                return false;
+        }
+
+        return true;
     }
 
     internal static async Task RunAsync(Dictionary<string, double> result)
@@ -69,6 +171,7 @@ internal static class LocalAgentProof
         ArgumentNullException.ThrowIfNull(result);
         result.Remove("agent_case");
         result.Remove("agent_failure");
+        result.Remove("agent_format");
         result["agent_valid"] = 0;
         result["agent_invalid"] = 0;
         result["agent_malformed"] = 0;
@@ -109,10 +212,7 @@ internal static class LocalAgentProof
             FoundryLocalStreamingBackend backend;
             try
             {
-                session.SetOptions(new RequestOptions
-                {
-                    Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false }
-                });
+                session.SetOptions(CreateJsonObjectRequestOptions());
                 backend = new FoundryLocalStreamingBackend(session);
             }
             catch
@@ -246,7 +346,12 @@ internal static class LocalAgentProof
             if (mismatch is not null ||
                 boundClient.RequestCount != turn.ModelRequests ||
                 boundClient.ToolInvocationCount != turn.ToolInvocations)
-                Fail(agentCase, mismatch ?? AgentFailure.Counts);
+            {
+                AgentTurnFixture.ProposalFormat? format = mismatch == AgentFailure.ProposalParse
+                    ? ClassifyProposalFormat(turn, boundClient.Proposals, expectedProposals)
+                    : null;
+                Fail(agentCase, mismatch ?? AgentFailure.Counts, format);
+            }
 
             try
             {
@@ -285,9 +390,12 @@ internal static class LocalAgentProof
             }
         }
 
-        void Fail(AgentCase agentCase, AgentFailure failure)
+        void Fail(
+            AgentCase agentCase,
+            AgentFailure failure,
+            AgentTurnFixture.ProposalFormat? format = null)
         {
-            RecordFailure(result, agentCase, failure);
+            RecordFailure(result, agentCase, failure, format);
             throw new InvalidOperationException("Agent proof condition failed.");
         }
 
@@ -324,8 +432,11 @@ internal static class LocalAgentProof
             if (FoundryLocalManager.IsInitialized)
                 failures.Add(new InvalidOperationException("Foundry manager remained initialized after cleanup."));
 
-            if (failures.Count == 0 && (operation.IsFaulted || operation.IsCanceled))
-                result["stage"] = priorStage;
+            FinalizeCleanupResult(
+                result,
+                priorStage,
+                operation.IsFaulted || operation.IsCanceled,
+                failures.Count > 0);
             if (failures.Count == 1) ExceptionDispatchInfo.Capture(failures[0]).Throw();
             if (failures.Count > 1) throw new AggregateException(failures);
         }
