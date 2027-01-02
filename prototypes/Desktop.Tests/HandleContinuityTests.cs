@@ -122,6 +122,20 @@ public sealed class HandleContinuityTests
                 using (var currentFolder = OpenMetadata(selected, directory: true))
                     Assert.Equal(folderIdentity, Identity(currentFolder));
                 var fileIdentity = Identity(file);
+                var parentId = $"{folderIdentity.Volume:X8}:{folderIdentity.High:X8}{folderIdentity.Low:X8}";
+                var fileId = $"{fileIdentity.Volume:X8}:{fileIdentity.High:X8}{fileIdentity.Low:X8}";
+                using (var grant = ReportGrant.ForFolder(selected, default))
+                {
+                    Assert.ThrowsAny<OperationCanceledException>(() =>
+                        grant.CompareReport(parentId, fileId, Encoding.UTF8.GetString(Expected), new CancellationToken(true)));
+                    var error = Assert.Throws<NoteException>(() =>
+                        grant.CompareReport(parentId, fileId, Encoding.UTF8.GetString(Expected), default));
+                    Assert.Equal(ReadFailure.Unreadable, error.Failure);
+                    grant.Dispose();
+                    error = Assert.Throws<NoteException>(() =>
+                        grant.CompareReport(parentId, fileId, Encoding.UTF8.GetString(Expected), default));
+                    Assert.Equal(ReadFailure.Denied, error.Failure);
+                }
                 // Share checks are bidirectional: a fresh reader must share the retained writer's access.
                 Assert.Throws<IOException>(() => File.OpenHandle(destination,
                     FileMode.Open, FileAccess.Read, FileShare.Read));

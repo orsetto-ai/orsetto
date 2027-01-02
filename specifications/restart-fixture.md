@@ -135,6 +135,14 @@ while new write opens and file or folder renames remain denied. It also checks
 that these restrictions remain after the fresh reader closes. This does not
 test a new picker grant, count independent mutations or produce a receipt.
 
+On Windows NTFS, the same read-sharing fixture also obtains a fresh synthetic
+folder grant after the child exits and calls the actual scoped `CompareReport`
+with the retained folder and file identities and expected bytes. The comparison
+fails closed as unreadable: its file open does not share the retained writer's
+write access. A pre-cancelled comparison is cancelled, and a disposed grant is
+denied. A compatible fresh reader still observes the original identity and
+bytes afterward. This is not a UI picker test or a recovery receipt.
+
 A third test transfers a reduced-rights duplicate of the retained file handle
 to a new synthetic child after the writer exits. After the test supervisor closes
 its file handle, the child compares the transferred handle and a fresh reader
