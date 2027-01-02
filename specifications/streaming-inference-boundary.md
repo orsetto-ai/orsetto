@@ -44,6 +44,14 @@ These observations do not prove that all DNS requests or direct connections
 are blocked, or establish UDP, IPC, brokered-transfer or SDK isolation. The
 probes did not initialize Foundry, run a model or change firewall settings.
 
+A separate synthetic WinHTTP HTTPS `HEAD` request returned HTTP 200 outside
+the container. With automatic-proxy mode selected, the zero-capability
+AppContainer child failed at `WinHttpSendRequest` with error 12007 (name not
+resolved). The test disabled cookies, redirects and automatic authentication
+and supplied no credentials. It did not capture traffic or establish whether
+proxy discovery or PAC retrieval occurred, so it does not prove that those
+paths, other brokers or the SDK are isolated.
+
 The backend contract requires serialized updates and a task that completes only
 after the underlying producer and per-request cleanup have finished. The wrapper
 preserves update order with bounded buffering, exposes completion or a sanitized
