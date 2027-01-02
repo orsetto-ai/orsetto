@@ -6,18 +6,31 @@
         x:CompileBindings="True"
         Title="{Binding WindowTitle}"
         AutomationProperties.Name="{Binding WindowTitle}"
-        Width="520" Height="260"
+        Width="520" Height="340"
         MinWidth="240" MinHeight="140">
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Ctrl+Q" Command="{Binding QuitCommand}" />
+  </Window.KeyBindings>
   <ScrollViewer x:Name="Preview"
-                Focusable="True"
                 AutomationProperties.Name="{Binding Heading}"
                 HorizontalScrollBarVisibility="Disabled"
                 VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="28" Spacing="16" VerticalAlignment="Center">
       <TextBlock Text="{Binding Heading}" TextWrapping="Wrap"
                  FontSize="24" FontWeight="SemiBold" />
+      <TextBlock x:Name="HostStatus" Text="{Binding Status}" TextWrapping="Wrap"
+                 Focusable="True" FontWeight="SemiBold"
+                 AutomationProperties.Name="{Binding Status}"
+                 AutomationProperties.LiveSetting="Polite" />
       <TextBlock Text="{Binding LocalCapabilities}" TextWrapping="Wrap" />
       <TextBlock Text="{Binding CloudFallback}" TextWrapping="Wrap" />
+      <Button Command="{Binding QuitCommand}" AutomationProperties.Name="{Binding Quit}">
+        <TextBlock Text="{Binding Quit}" TextWrapping="Wrap" />
+      </Button>
+      <Button IsVisible="{Binding ShutdownFailed}" Command="{Binding CloseAnywayCommand}"
+              AutomationProperties.Name="{Binding CloseAnyway}" AutomationProperties.HelpText="{Binding Status}">
+        <TextBlock Text="{Binding CloseAnyway}" TextWrapping="Wrap" />
+      </Button>
     </StackPanel>
   </ScrollViewer>
 </Window>

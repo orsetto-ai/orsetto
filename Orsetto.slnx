@@ -5,5 +5,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Orsetto.Core.Tests/Orsetto.Core.Tests.csproj" />
+    <Project Path="tests/Orsetto.Desktop.Tests/Orsetto.Desktop.Tests.csproj" />
   </Folder>
 </Solution>

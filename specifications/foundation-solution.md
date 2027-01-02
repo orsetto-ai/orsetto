@@ -14,8 +14,9 @@ single-use approval or coordinate concurrent decisions.
 
 `Orsetto.Desktop` is the Avalonia entry and integration boundary. No provider or
 storage adapter is implemented yet. Its window communicates that integrations
-are unavailable rather than implying they are functional. The tests reference
-only the core. There is no web host.
+are unavailable rather than implying they are functional. Core tests reference
+only the core; desktop tests cover the [host lifecycle](desktop-host-lifecycle.md).
+There is no web host.
 
 Install a stable .NET 10 SDK. `global.json` selects the latest installed stable
 feature band within .NET 10, starting at 10.0.100; it does not select .NET 11.

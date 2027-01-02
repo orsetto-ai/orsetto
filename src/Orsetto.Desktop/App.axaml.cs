@@ -1,5 +1,6 @@
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Orsetto.Desktop.Hosting;
 
 namespace Orsetto.Desktop;
 
@@ -11,9 +12,15 @@ public partial class App : Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            desktop.MainWindow = new MainWindow
+            var viewModel = new MainWindowViewModel(DesktopHostLifetime.CreateDefault());
+            desktop.MainWindow = new MainWindow { DataContext = viewModel };
+            desktop.ShutdownRequested += (_, args) =>
             {
-                DataContext = new MainWindowViewModel()
+                if (!viewModel.CanClose)
+                {
+                    args.Cancel = true;
+                    viewModel.QuitCommand.Execute(null);
+                }
             };
         }
 

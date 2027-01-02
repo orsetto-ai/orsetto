@@ -12,6 +12,36 @@
   <data name="Heading" xml:space="preserve">
     <value>Foundation preview</value>
   </data>
+  <data name="Starting" xml:space="preserve">
+    <value>Orsetto is starting. Choose Quit to cancel startup.</value>
+  </data>
+  <data name="Running" xml:space="preserve">
+    <value>Orsetto is running.</value>
+  </data>
+  <data name="Stopping" xml:space="preserve">
+    <value>Orsetto is stopping. This window will close when cleanup is confirmed.</value>
+  </data>
+  <data name="Stopped" xml:space="preserve">
+    <value>Orsetto has stopped.</value>
+  </data>
+  <data name="StartupFailed" xml:space="preserve">
+    <value>Orsetto couldn’t start. Choose Quit to finish cleanup. Open Orsetto again only after this window closes.</value>
+  </data>
+  <data name="StartupTimedOut" xml:space="preserve">
+    <value>Orsetto took too long to start. Choose Quit to finish cleanup. Open Orsetto again only after this window closes.</value>
+  </data>
+  <data name="ShutdownFailed" xml:space="preserve">
+    <value>Orsetto couldn’t confirm that the checkpoint and cleanup finished. Recovery is uncertain. Note this error before choosing Close anyway. Check that Orsetto has stopped before reopening it.</value>
+  </data>
+  <data name="ServiceFaulted" xml:space="preserve">
+    <value>A background service failed. Recovery is uncertain. Note this error before choosing Close anyway. Check that Orsetto has stopped before reopening it.</value>
+  </data>
+  <data name="CloseAnyway" xml:space="preserve">
+    <value>Close anyway</value>
+  </data>
+  <data name="Quit" xml:space="preserve">
+    <value>Quit</value>
+  </data>
   <data name="LocalCapabilities" xml:space="preserve">
     <value>This preview can’t run AI models on your device or read or write your files.</value>
   </data>
