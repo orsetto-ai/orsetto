@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.11.1] - 2027-01-02
+
+This planning pre-release adds contributor CI, not production support or a desktop/model graduation.
+
+### Added
+
+- **Independent three-OS solution checks** - Restore, build Release and run real synthetic tests on hosted Windows, macOS and Linux runners. Keep checks unprivileged, pin actions to full revisions and avoid models, secrets and private desktop data.
+- **Failure propagation evidence** - Observe the intended test failure on all three runners, then restore the exact test and pass all 31 solution tests on each. Headless runner results do not establish native desktop, accessibility or model support.
+
 ## [0.11.0] - 2027-01-02
 
 This planning pre-release adds controlled host lifecycle behavior to the structural foundation, not production jobs or model integration.
