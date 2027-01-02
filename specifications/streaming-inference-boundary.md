@@ -110,6 +110,16 @@ observed SDK terminal cancellation after a delivered update without holding
 publication, no committed turn, cleanup and a successful subsequent request.
 It did not establish that native computation was active at cancellation.
 
+For the pinned generator path, source inspection identifies a limitation:
+the [request cancellation bridge](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/api/request_admission.cc)
+sets the request cancellation state; the embedded backend does not register a
+separate cancellation action. The [chat loop](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/inferencing/generative/chat/chat_session.cc#L2628-L2634)
+checks that state between synchronous token-generation calls and calls generator
+cancellation after leaving the loop. The generator's termination option therefore
+does not, on this source path alone, establish interruption of an already-running
+token call. This is source analysis, not a measured upper bound or a claim about
+other backends or SDK versions.
+
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
 It demonstrates partial text, cancellation, timeout, unavailability and failure;
 its output is not model inference. It will keep the send action unavailable while
