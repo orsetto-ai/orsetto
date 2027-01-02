@@ -72,16 +72,25 @@ incompatibility may produce a valid failure rather than a proof.
 
 The manual workflow defaults to the synthetic proof. To select the trained
 proof, a future dispatcher must choose `trained` and enable both `authorized`
-and `trained_authorized`. Otherwise the trained job is skipped; a skipped job
-is not proof of success. Its 180-minute job limit accommodates the per-file
+and `trained_authorized`. Otherwise the trained job is skipped for manual
+dispatch; a skipped job is not proof of success. Its 180-minute job limit accommodates the per-file
 acquisition and container watchdog budgets, but a job-level timeout can still
 interrupt cleanup. The environment guard requires a declared GitHub-hosted
 Linux runner; environment variables are not authenticated provenance. This
 change does not run or dispatch either mode.
 
-The job supplies no repository secrets, has only a read-only `contents` token,
-and does not persist checkout credentials. Its connected preparation still has
-network access; only the native container is confined.
+For the planned one-time run, a temporary `pull_request` labeled-event trigger
+also permits only the trained job for same-repository PR #93, head branch
+`issue-28-streaming-inference`, when the event label is
+`run-trained-offline-proof`. The job rechecks these values case-sensitively
+before checkout and checks out the event's head SHA. Remove the label, temporary
+trigger and its guards immediately after the run starts. No label is created here.
+
+The PR workflow executes code from that head; the label and conditions do not
+make untrusted PR code safe. Review the head SHA and workflow before applying
+the label. The job supplies no repository secrets, has only a read-only
+`contents` token, and does not persist checkout credentials. Its connected
+preparation still has network access; only the native container is confined.
 
 ## Authorized run results
 
@@ -268,13 +277,13 @@ the adapter's required stop finish for this fixture.
 ## Explicit execution boundary
 
 The synthetic mode is eligible only through `workflow_dispatch` and requires
-`authorized`. The manual trained mode also requires `trained_authorized`.
+`authorized`. The manual trained mode also requires `trained_authorized`; its
+temporary PR-label alternative is scoped above.
 Invalid static references or input hashes will fail before image construction or
 native execution. GitHub normally requires the
 workflow to exist on the default branch before dispatch; an unmerged draft is
-not assumed dispatchable. Each authorized run used a temporary, specifically approved pull-request label
-trigger; the trigger and labels were removed after each run. No release was
-created.
+not assumed dispatchable. Earlier authorized runs used temporary, specifically
+approved pull-request label triggers that were removed. No release was created.
 
 The connected GitHub-hosted VM will acquire public inputs and restore packages
 before building an image. This preparation and GitHub's runner communications are
