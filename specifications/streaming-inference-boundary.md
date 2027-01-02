@@ -63,13 +63,14 @@ reuse; no native performance improvement or cross-platform behavior is claimed.
 ## Runtime and isolation limits
 
 The [authorized disposable Linux proof](https://github.com/orsetto-ai/orsetto/actions/runs/53292504991)
-returned stage 5, error 4: a runtime failure during SDK initialization. Its
+and a separately authorized [repeat](https://github.com/orsetto-ai/orsetto/actions/runs/53293760958)
+both returned stage 5, error 4: a runtime failure during SDK initialization. Their
 preceding positive controls, confinement checks and fixture validation completed
 according to the recorded stage sequence, but do not establish a general
 no-egress boundary. Model registration and inference were not reached. The
 sanitized result does not identify the initialization failure's cause; no SDK
 logs or exception messages were inspected. See the
-[proof record](../prototypes/OfflineInference/README.md#authorized-run-result).
+[proof record](../prototypes/OfflineInference/README.md#authorized-run-results).
 
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
 It demonstrates partial text, cancellation, timeout, unavailability and failure;
