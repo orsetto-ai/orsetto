@@ -1,17 +1,16 @@
 # Opt-in offline native inference proof
 
-**Failed experiment, not native-inference evidence.** The original upstream
+**Synthetic native proof passed on disposable Linux x64.** The original upstream
 fixture cannot produce EOS. This draft uses an explicitly derived synthetic
-EOS15 fixture, with the ONNX graph byte-for-byte unchanged. One authorized
-disposable runs reached SDK initialization but returned runtime failures.
-Predictions below come from the exact tiny fixture's generator and pinned runtime
-source, not Qwen or a trained model. The adapter's finish-reason check in
-`c866a40` remains intact.
+EOS15 fixture, with the ONNX graph byte-for-byte unchanged. Three earlier
+authorized runs failed during SDK initialization. The successful run used the
+tiny untrained fixture, not Qwen or a trained model. The adapter's finish-reason
+check in `c866a40` remains intact.
 
 This proposed disposable proof will address part of issue #28 under epic #6,
 following the package inventory in #26. It will not change the desktop runtime,
 download a trained model, use a user cache, or establish production support.
-Native compatibility, cancellation and a complete isolation result remain
+Production cached-model compatibility and a complete isolation result remain
 unverified.
 
 ## Authorized run results
@@ -57,8 +56,22 @@ that file from the SDK stage. Static inspection found matching x86-64 architectu
 and a `libc.so.6` dependency present in the runtime image. The seven versioned
 libc symbols required by that `libatomic` file are present in the pinned runtime
 libc. Foundry's library declares no version requirements attributed to libatomic.
-Other dependencies, loader behavior, image construction and native loading remain
-unverified; the diagnostic does not establish that `libatomic` caused the failure.
+The later successful proof is consistent with the dependency change, but does not
+by itself establish that `libatomic` caused the earlier failures.
+
+The separately authorized [candidate proof](https://github.com/orsetto-ai/orsetto/actions/runs/53299870062)
+used commit `1eaf28bdc29e4befc68e342793e255ad380cca4b` and returned:
+
+```json
+{"busy_rejected":1,"cancel_cleanup_ms":4.4648,"completion_ms":27.2939,"error":0,"first_token_ms":20.6596,"passed":1,"peak_working_set_bytes":116092928,"second_turn":1,"stage":3,"terminal_results":1,"timeout_cleanup_ms":0.626,"unavailable_model":1,"updates":15}
+```
+
+In the confined synthetic run, the proof validated ordered first-turn output,
+one terminal result, a second full-conversation request, busy rejection, a
+cancelled turn, a simulated timeout and an unavailable model. Cleanup completed
+without a reported failure. These single-run timings and memory apply only to the
+tiny fixture on that runner. They do not establish trained cached-model behavior,
+production no-egress or other platform support.
 
 ## Disclosed natural-EOS variant
 
@@ -179,7 +192,8 @@ The proposed prompts are conservatively below **both** limits: first prompt
 30 + output budget 40 = 70; second complete prompt 71 + budget 40 = 111,
 below 128 and model context length 1,024. The predicted natural finishes occur
 before even the output budget. These are exact fixture/source calculations;
-actual tokenizer ingestion, native generation and finish reason remain unverified.
+the later synthetic proof exercised tokenizer ingestion, native generation and
+the adapter's required stop finish for this fixture.
 
 ## Explicit execution boundary
 

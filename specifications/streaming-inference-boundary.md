@@ -8,10 +8,11 @@ response content rather than silently ignoring them. It has not been wired into
 the app and does not provide a session/model factory. It does not initialize the
 SDK, download a model, or persist request content. Its tests exercise the adapter
 through a controllable SDK-boundary session, without native initialization.
-They do not establish native inference or native resource cleanup.
+The separate disposable Linux proof now exercises native inference and cleanup
+with a tiny synthetic fixture; it does not establish production support.
 The adapter treats a final `Stop` as completion and other finish reasons as a
 sanitized failure, so a length-limited response is not reported as complete.
-Synthetic tests cover this mapping; native finish behavior remains unverified.
+Synthetic tests cover this mapping; the Linux fixture proof exercised `Stop`.
 `StreamingChatClient` remains an opt-in `IChatClient` wrapper over an injected
 backend. A typed unavailable-model failure carries the name separately from its
 generic diagnostic message. Callers must not log an untrusted name.
@@ -57,7 +58,8 @@ Synthetic regressions cover full-conversation replay, independent requests,
 populated-session rejection, validation before undo, failed/ineffective undo,
 committed `Length`, publication failure, committed and uncommitted cancellation,
 timeout and failure with held cleanup. These are adapter-contract tests and source
-evidence, not executed native SDK tests. Full-context replay may lose KV-cache
+evidence. The separate Linux fixture proof exercised a second full-conversation
+request, but not every native failure path above. Full-context replay may lose KV-cache
 reuse; no native performance improvement or cross-platform behavior is claimed.
 
 ## Runtime and isolation limits
@@ -73,7 +75,11 @@ logs or exception messages were inspected. A subsequent
 [diagnostic run](https://github.com/orsetto-ai/orsetto/actions/runs/53296290173)
 reported an uncoded SDK exception with a direct `DllNotFoundException` inner
 exception. It did not identify a missing library or establish why it failed to
-load. See the
+load. A later authorized [candidate proof](https://github.com/orsetto-ai/orsetto/actions/runs/53299870062)
+passed with the derived tiny fixture in the confined Linux x64 container. It
+validated streaming, a second request, cancellation, a simulated timeout,
+busy rejection and unavailable-model handling. This is not a trained
+cached-model test or proof of a production no-egress boundary. See the
 [proof record](../prototypes/OfflineInference/README.md#authorized-run-results).
 
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
@@ -82,8 +88,9 @@ its output is not model inference. It will keep the send action unavailable whil
 the synthetic backend is still cleaning up after a stopped request.
 
 The 2.5.0 SDK can send a minimal ProcessInfo event even with nonessential telemetry
-disabled. Offline isolation has not been demonstrated, so the native SDK must not
-be wired into the app on that evidence. An upstream CI-specific early return for
+disabled. The isolated synthetic container does not establish production desktop
+no-egress, so the native SDK must not be wired into the app on that evidence.
+An upstream CI-specific early return for
 1DS uploads does not exclude other network paths. Neither `CI` nor
 `ORT_DISABLE_TELEMETRY` is a verified no-egress boundary. No cloud fallback or
 listener is enabled by this boundary.
