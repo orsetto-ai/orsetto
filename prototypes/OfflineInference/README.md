@@ -3,7 +3,7 @@
 **Failed experiment, not native-inference evidence.** The original upstream
 fixture cannot produce EOS. This draft uses an explicitly derived synthetic
 EOS15 fixture, with the ONNX graph byte-for-byte unchanged. One authorized
-disposable runs reached SDK initialization but returned the same runtime failure.
+disposable runs reached SDK initialization but returned runtime failures.
 Predictions below come from the exact tiny fixture's generator and pinned runtime
 source, not Qwen or a trained model. The adapter's finish-reason check in
 `c866a40` remains intact.
@@ -26,12 +26,27 @@ commit `a35293efb65a88e9f5486c3d3ce232d8f03af148`, returned the same result:
 {"cleanup_failed":0,"error":4,"passed":0,"stage":5}
 ```
 
-Stage 5 is SDK initialization; error 4 is an SDK/runtime failure. The numeric
-result does not identify its cause. The preceding positive controls, confinement
+Stage 5 is SDK initialization; error 4 is an SDK/runtime failure. Those numeric
+results do not identify their cause. The preceding positive controls, confinement
 checks and fixture validation completed according to the proof's stage sequence;
 these checks do not establish a general no-egress guarantee. Model registration,
 model inference and cancellation were not reached. The runner reported no
 cleanup failure. No SDK logs or exception messages were inspected.
+
+A separately authorized [diagnostic run](https://github.com/orsetto-ai/orsetto/actions/runs/53296290173)
+used commit `d2659652c71d1e5fedf1fa4e9bf61c86ec8e80f2` and returned:
+
+```json
+{"cleanup_failed":0,"error":4,"managed_error_category":1,"passed":0,"sdk_error_category":0,"stage":5}
+```
+
+In the fixed categories below, this indicates that `CreateAsync` threw an
+uncoded SDK exception whose direct inner exception was `DllNotFoundException`.
+It does not identify the missing library or distinguish a direct dependency from
+a transitive dependency. The earlier failures cannot be classified from this
+result. Model registration, inference and cancellation were not reached, and
+the runner reported no cleanup failure. No SDK logs or exception messages were
+inspected.
 
 ## Disclosed natural-EOS variant
 

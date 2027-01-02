@@ -69,7 +69,11 @@ preceding positive controls, confinement checks and fixture validation completed
 according to the recorded stage sequence, but do not establish a general
 no-egress boundary. Model registration and inference were not reached. The
 sanitized result does not identify the initialization failure's cause; no SDK
-logs or exception messages were inspected. See the
+logs or exception messages were inspected. A subsequent
+[diagnostic run](https://github.com/orsetto-ai/orsetto/actions/runs/53296290173)
+reported an uncoded SDK exception with a direct `DllNotFoundException` inner
+exception. It did not identify a missing library or establish why it failed to
+load. See the
 [proof record](../prototypes/OfflineInference/README.md#authorized-run-results).
 
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
