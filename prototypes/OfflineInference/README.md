@@ -1,0 +1,331 @@
+# Opt-in offline native inference proof
+
+**Unrun experiment, not native-inference evidence.** The original upstream
+fixture cannot produce EOS. This draft will instead use an explicitly derived
+synthetic EOS15 fixture, with the ONNX graph byte-for-byte unchanged.
+The native executable, Docker image and workflow have not run. Predictions below
+come from the exact tiny fixture's generator and pinned runtime source, not Qwen
+or a trained model. The adapter's finish-reason check in `c866a40` remains intact.
+
+This proposed disposable proof will address part of issue #28 under epic #6,
+following the package inventory in #26. It will not change the desktop runtime,
+download a trained model, use a user cache, or establish production support.
+The workflow has not run. Native compatibility, cancellation and isolation
+results remain unverified until a successful authorized Linux run.
+
+## Disclosed natural-EOS variant
+
+The pinned
+[generator](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/test/testdata/tiny-paged-attention/generate-model.py)
+assigns the only winning logit to
+`3 + (total_token_ids + 7 * sequence_length) % 95`: generated IDs are always
+**3 through 97** under greedy decoding. Its
+[configuration](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/test/testdata/tiny-paged-attention/genai_config.json)
+sets `eos_token_id=1`; the tokenizer maps the EOS string U+E001 to that same
+reserved ID. IDs 3 through 97 decode to printable ASCII. No winning output can
+be EOS, and the proof supplies no decoded stop strings.
+
+The superseded first-turn proof set `MaxOutputTokens=16` and `DoSample=false`. Arithmetic
+evaluation of its fixed ASCII chat template gives the first sixteen IDs
+`17, 41, 89, 90, 92, 96, 9, 25, 57, 26, 59, 30, 67, 46, 4, 15`.
+This calculation did not load or execute the ONNX model. Even if all sixteen
+characters match, that establishes only the expected prefix, not a successful
+terminal result.
+
+The pinned
+[Engine stream](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/inferencing/generative/chat/onnx_engine_chat_stream.cc)
+maps `MaxGeneratedTokens` and `MaxSessionTokens` to `Length`, not `Stop`.
+The first request fits its context budget, so an otherwise successful run will
+hit the sixteen-token output limit and return `Length`. The linked adapter's
+`ValidateFinishReason` in `c866a40` will then throw `InferenceFailedException`,
+and the wrapper will report failure rather than normal stream completion.
+That original configuration will remain a negative arithmetic test.
+
+`StopString` also maps to `Stop` upstream, but it is a distinct caller-configured
+termination, not natural EOS. The typed managed search options do not expose
+stop strings; Foundry's serialized stop-string option is explicitly internal.
+The proof will not use an internal stop-string key, copy the adapter or weaken
+its assertion. It will **not claim the original configuration naturally stops**.
+
+After verifying all four original Git blobs, `derive_assets` will make exactly
+these semantic metadata changes:
+
+- `genai_config.json`: `model.eos_token_id` will change from 1 to **15**.
+- `tokenizer_config.json`: `eos_token` will change from U+E001 to **comma**.
+- `tokenizer.json`: comma will additionally be registered as a special token
+  with its existing vocabulary ID **15**. Existing vocabulary IDs, original
+  special tokens, merges, preprocessing, chat template and graph will remain unchanged.
+
+The result will have a distinct local ID, `orsetto-tiny-eos15-generic-cpu:1`.
+`DERIVATION.json` in the image will record the source commit, original blob
+identities, changed metadata hashes and absence of graph changes. No model assets
+will be committed. Serialization will use UTF-8, ASCII JSON escapes, two-space
+indentation and a trailing newline. Both orchestration and the confined process
+will reject unexpected derived hashes; the latter will check them and the
+original ONNX blob **before SDK initialization**.
+
+| Derived file | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `genai_config.json` | 1,366 | `23a84b46d12a2ad36f585913bb3907f92d942c1792513e2db10e8f25ed94d977` |
+| `tokenizer.json` | 2,873 | `521e67e7a9486b1f10e4b234e2471b75a7721ca15e992c5d57bf5969e51b2e1f` |
+| `tokenizer_config.json` | 352 | `7c5ce2bda57333b8c5b6fb93dedce9e68ed0eb3edf8d8afdaaf26fbfb19d5ca2` |
+
+This is a supported metadata mechanism, not a binary graph patch:
+the [GenAI configuration reference](https://onnxruntime.ai/docs/genai/reference/config.html)
+defines `eos_token_id` as a model setting. The pinned GenAI 0.20.0
+[configuration parser](https://github.com/microsoft/onnxruntime-genai/blob/68745efd083d0cb03b94e7c3f175a918abf428f6/src/config.cpp)
+will read that ID, and its
+[CPU greedy search](https://github.com/microsoft/onnxruntime-genai/blob/68745efd083d0cb03b94e7c3f175a918abf428f6/src/search.cpp)
+will mark completion when it samples that configured ID. Registering an existing
+vocabulary token as special without allocating a different ID is documented by
+[Tokenizers](https://huggingface.co/docs/tokenizers/v0.20.3/api/tokenizer#tokenizers.Tokenizer.add_special_tokens);
+it is also the original fixture's pattern for IDs 0–2.
+
+Pinned
+[Engine request code](https://github.com/microsoft/onnxruntime-genai/blob/68745efd083d0cb03b94e7c3f175a918abf428f6/src/engine/request.cpp)
+(`StageGeneration`, `CompleteGeneration`) will classify sampled EOS as `EosToken`
+before output/context limits. Greedy EOS will not be appended to visible or
+resident tokens. Foundry's Engine stream will map that EOS to `Stop`; the linked
+adapter will require that result on every uncancelled turn.
+
+**Predictions, not observed native results:**
+
+| Turn | Exact rendered ASCII prompt | Visible tokens before EOS | EOS sample |
+| --- | --- | ---: | ---: |
+| First, also each fresh recovery turn | `[user]Fixed prompt.[assistant]` | 15 | 16 |
+| Second retained turn | First rendered prompt + first visible text + `[user]Continue.[assistant]` | 35 | 36 |
+
+Expected first text:
+
+```text
+.Fvwy}&6V7X;`K!
+```
+
+Expected second text:
+
+```text
+BngY=dS1L#0J~(:^Gx{".Fvwy}&6V7X;`K!
+```
+
+The old second prompt `Again.` will never reach EOS15 in its arithmetic cycle;
+it will be a negative test, not silently retried. `Continue.` is the explicitly
+declared synthetic replacement. Both reference implementations will fail if EOS
+is not reached within the budget; neither will truncate text and call it success.
+
+All turns will explicitly set `DoSample=false` and `MaxOutputTokens=40`;
+the unchanged model search defaults also specify greedy decoding. This tiny
+fixture's `search.max_length=128` is **not** the same setting as the per-turn
+output budget. Foundry's
+[Engine adapter](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/inferencing/generative/chat/onnx_chat_engine.cc)
+will forward the requested output budget through `SetMaxGeneratedTokens` and
+validate combined resident/input/output capacity against Engine capabilities.
+GenAI's `CreateRequestParams` will use the Engine session limit for search
+length, rather than treating the model's 128 default as a per-turn output count.
+The proposed prompts are conservatively below **both** limits: first prompt
+30 + output budget 40 = 70; second complete prompt 71 + budget 40 = 111,
+below 128 and model context length 1,024. The predicted natural finishes occur
+before even the output budget. These are exact fixture/source calculations;
+actual tokenizer ingestion, native generation and finish reason remain unverified.
+
+## Explicit execution boundary
+
+The draft workflow will be eligible only through `workflow_dispatch`, with its
+authorization input enabled. Invalid static references or input hashes will
+fail before image construction or native execution. GitHub normally requires the workflow to exist on the default
+branch before dispatch; an unmerged draft is not assumed dispatchable. No remote
+workflow, dispatch, label or release has been created.
+
+The connected GitHub-hosted VM will acquire public inputs and restore packages
+before building an image. This preparation and GitHub's runner communications are
+intentional network use: the entire job is **not** a zero-egress environment.
+Only the native inference container will be confined. No Foundry SDK or model
+will initialize in the build stage, positive-control stage, or runner process.
+The runner will use an allowlisted build context, never the checkout, `.git`,
+host home, credentials or model caches as container mounts.
+
+The offline container will have Docker's `none` network namespace, a private
+writable container layer, no capabilities, no new privileges,
+private PID/IPC/cgroup namespaces, no caller-supplied host mounts or devices, and logging disabled.
+A custom x64 seccomp filter will deny all socket families except private UNIX
+domain sockets, namespace entry/creation and io_uring (which could otherwise
+bypass socket syscall filtering). It will not change host firewall settings.
+The host will inspect these settings **before starting** either container.
+The nonroot process will write only its private `/state` directory, not a host
+mount. A container-layer directory will retain the numeric result after exit;
+a tmpfs would disappear on stop and therefore cannot serve as this handoff.
+Docker will still supply its usual runtime-managed proc/sys filesystems and
+hosts/hostname/resolver files; this is not a promise of zero kernel-managed
+mounts. The hostname and resolver will be fixed synthetic values, with DNS set
+to `127.0.0.1`. No contributor's filesystem, host credentials or daemon socket
+will be exposed. If “no host mounts” is intended to prohibit even Docker's
+runtime-managed files, this Docker route will not meet that stronger requirement.
+
+Before native initialization, the offline process will verify its interfaces,
+IPv4 routes, capabilities, seccomp state, absence of inherited socket descriptors,
+and denial of IPv4/IPv6 TCP and UDP socket creation. This denies direct-IP
+connections and DNS traffic at socket creation, rather than relying on a failed
+DNS lookup. An additional `.invalid` lookup must fail without timing out.
+Docker's namespace also isolates abstract UNIX sockets; known filesystem broker
+paths must be absent and their connection attempts must fail with
+`AddressNotAvailable` (.NET's mapping for UNIX ENOENT).
+No host socket, resolver daemon, Docker socket or host descriptor is supplied.
+
+A separate no-network, non-native container will first exercise synthetic TCP
+and UDP loopback exchanges, IPv4-mapped IPv6 exchanges, localhost resolution and
+a private UNIX socket. These are positive controls for the probes, **not**
+successful public-network or native IPv6 connectivity controls. Both stages
+must pass; a missing IPv6 implementation, unexpected descriptor, unavailable
+syscall policy or inaccessible runtime is a failed proof, never a skipped test.
+The seccomp filter, not CI telemetry suppression, will enforce network denial.
+
+## Pinned public inputs
+
+Upstream commit: `b67031d25e6abce0ce1b333a3d656eca06a745b5`
+(Foundry Local 2.5.0). The
+[upstream fixture](https://github.com/microsoft/Foundry-Local/tree/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/test/testdata/tiny-paged-attention)
+contains an MIT-licensed, deterministic, untrained CPU decoder. Acquisition will
+check exact byte counts and immutable Git blob identities in `run.py`:
+
+| File | Bytes | Git blob |
+| --- | ---: | --- |
+| `decoder.onnx` | 5,175 | `8a29c990a3da1f89d23c0c2fd56eac53c49aac5c` |
+| `genai_config.json` | 1,365 | `f259b046ed86cbffadc0ccace94749d369e78b39` |
+| `tokenizer.json` | 2,699 | `148ec469700ed5b43eec29c04a1c4cae523165f9` |
+| `tokenizer_config.json` | 357 | `2c0a3bdbd2d1eee94399141fbe7d3886fafd72b1` |
+
+The upstream root `LICENSE` will accompany the assets; weights and third-party
+data will not be committed. The fixture measures native mechanics, not trained
+language-model quality, real-model hardware suitability or tool-call fidelity.
+
+The Dockerfile will pin .NET SDK **10.0.405** and runtime **10.0.16** images by
+registry digest. The project will lock Foundry Local SDK/runtime **2.5.0**,
+ONNX Runtime **1.32.0**, GenAI Foundry **0.20.0**, and AI abstractions **10.0.0**.
+Restore will use a credential-free NuGet configuration and locked dependency graph.
+It will link the existing streaming wrapper/backend sources, not modify them.
+
+The native phase will set `DisableNonessentialTelemetry=true` before
+`FoundryLocalManager.CreateAsync`, with `Web=null`, `UseSharedHost=false` and
+private state paths. It will use `GetCatalogAsync(CatalogType.Local)` and
+`RegisterModelAsync` with `chat-completion`, `CPU`, and `CPUExecutionProvider`
+metadata. It will not enumerate a public catalog or call a download/provider
+preparation API. ProcessInfo may still be attempted, but Internet sockets will
+be denied. State will never be reconnected for later upload.
+
+## Evidence and limits
+
+The proposed test will compare each partial-text prefix with the fixture's
+independent arithmetic reference, require more than one update and one stream
+completion, measure time to first text, completion and peak working set, and
+exercise a second turn only after idle cleanup. It will also resolve an explicitly
+missing local model ID.
+
+Cancellation and timeout cases will deliberately hold an adapter publication,
+reject a concurrent request, request cancellation, await real adapter/native
+response disposal within five seconds, then run another turn. The tiny native
+producer might already finish while publication is held: these cases will test
+native response cleanup and wrapper ownership, **not prove interruption during
+long-running native computation**. Only after idle/native-response cleanup,
+the experiment will inspect `ChatSession.TurnCount` and explicitly
+`UndoTurns` any already-completed synthetic turn before the fixed recovery
+prompt. It will require an empty committed history and the exact first-turn
+EOS prediction; it will not assume consumer cancellation always beat native
+completion. This documented reset keeps the same session/client but may rebuild
+its generator. It is not evidence of preserving an interrupted conversation.
+The outer container watchdog will fail and
+destroy a hung run; forced destruction is never reported as successful cleanup.
+A successful test will not finish #28's trained cached-model/application proof.
+
+Only a bounded JSON object with allowlisted numeric fields will leave a stopped
+container. Raw output, exception text, SDK logs, telemetry databases and state
+directories will not be logged or uploaded. No artifact upload action is used.
+Containers and private state will be destroyed on success, failure or watchdog
+timeout; they will never be restarted with network connectivity.
+
+### Allowlisted failure diagnostics
+
+The runner will read the stopped container's bounded numeric result **before**
+checking its exit status. A valid failed result will retain its native stage
+and category even when the process exits nonzero. Missing/malformed artifacts,
+unknown codes, sensitive fields and inconsistent successful-result/nonzero-exit
+combinations will fail closed; the runner will never print their contents.
+
+Example failure, containing only fixed codes:
+
+```json
+{"passed":0,"stage":5,"error":4,"cleanup_failed":0}
+```
+
+| Native stage | Operation attempted |
+| --- | --- |
+| 0 | Entry guards and filesystem/broker checks |
+| 1 | Non-native positive controls |
+| 2 | Offline confinement |
+| 3 | Successful native completion only |
+| 4 | Derived fixture validation |
+| 5 | Embedded SDK initialization |
+| 6 | Local catalog registration/model load |
+| 7 / 8 | First / second retained turn |
+| 9 / 10 | Cancellation / timeout and recovery |
+| 11 | Missing local model check |
+| 12 | Model unload/unregistration or manager disposal |
+
+| Host stage | Operation attempted |
+| --- | --- |
+| 20 / 21 | Authorization/reference guards / private build-context preparation |
+| 22 / 23 | Pinned acquisition/derivation / image build |
+| 30 / 31 / 32 / 33 | Container create / inspection / start / wait |
+| 34 / 35 | Numeric artifact validation / exit-status consistency |
+| 36 / 40 / 41 | Container / private context / image removal |
+
+Error categories will be **0** success, **1** condition/validation failure,
+**2** unexpected cancellation, **3** timeout, **4** SDK/runtime/host operation
+failure, **5** unavailable or invalid artifact, **6** inconsistent exit status,
+and **7** host cleanup failure. Native errors will use only 1–4. If host cleanup
+also fails while a primary failure is propagating, `cleanup_failed=1` will
+preserve that primary stage/category; a cleanup-only failure will use category 7.
+Success JSON will be emitted only after container, context and image cleanup succeeds.
+An unexpected unclassified orchestration defect will use fixed fallback 20/4.
+Neither exception type names nor payloads, subprocess output, URLs, paths,
+credentials, model text, SDK logs or telemetry will be included.
+
+Fixture acquisition will refuse redirects before following them, retain the
+exact pinned public host, and disable proxy handling. Byte-count, Git-blob and
+derived-hash checks will remain mandatory. The redirect regression will use a
+synthetic in-memory HTTPS handler, never a real network endpoint.
+
+Local checks that will not initialize Foundry:
+
+```text
+cd prototypes\OfflineInference
+python -B -m unittest test_run.py
+dotnet restore OfflineInference.csproj --configfile NuGet.Config -r linux-x64 --locked-mode
+dotnet build OfflineInference.csproj --no-restore --configuration Release -r linux-x64
+dotnet list OfflineInference.csproj package --vulnerable --include-transitive --no-restore
+```
+
+From the repository root, also run:
+
+```text
+python .github\scripts\check_repository.py
+git diff --check
+```
+
+Restore before a no-restore build when generated package assets are absent.
+Keep `-r linux-x64` on restores to preserve the lock's runtime target, and
+use `--no-restore` for vulnerability scans so they cannot rewrite the lock.
+These checks will not establish native tokenizer ingestion, Linux confinement,
+SDK initialization, finish reason or cancellation behavior; those require the
+separate authorized disposable proof.
+
+Do not run the native executable or `run.py --run` on a contributor's host.
+The latter will also reject non-Linux and non-GitHub-hosted execution.
+The disposable Linux x64 result will not establish Windows, Linux ARM64 or
+macOS support. Intel macOS has no Foundry Local 2.5.0 native asset. Accessibility,
+localization and the actual Avalonia window are unaffected and will not be tested
+by this proof.
+
+Sources: [Docker network none](https://docs.docker.com/engine/network/drivers/none/),
+[Linux network namespaces](https://man7.org/linux/man-pages/man7/network_namespaces.7.html),
+[container logging](https://docs.docker.com/engine/logging/configure/),
+[upstream local-registration test](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/test/sdk_api/bring_your_own_model_e2e_test.cc),
+[upstream CPU Engine tests](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/test/internal_api/chat/dynamic_engine_chat_test.cc).

@@ -1,0 +1,29 @@
+name: Opt-in offline inference proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      authorized:
+        description: Authorize public synthetic fixture acquisition and disposable Linux proof
+        required: true
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  proof:
+    if: ${{ inputs.authorized == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test fail-closed orchestration without native initialization
+        working-directory: prototypes/OfflineInference
+        run: python3 -B -m unittest test_run.py
+      - name: Acquire pinned public inputs and run confined native proof
+        run: python3 -B prototypes/OfflineInference/run.py --run
