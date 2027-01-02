@@ -10,10 +10,12 @@ public partial class MainWindow : Window
         InitializeComponent();
         KeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape || DataContext is not DraftViewModel model ||
-                !model.CancelExistingReportCommand.CanExecute(null)) return;
+            if (e.Key != Key.Escape || DataContext is not DraftViewModel model) return;
+            var cancel = model.CancelAcknowledgmentCommand.CanExecute(null)
+                ? model.CancelAcknowledgmentCommand : model.CancelExistingReportCommand;
+            if (!cancel.CanExecute(null)) return;
             e.Handled = true;
-            model.CancelExistingReportCommand.Execute(null);
+            cancel.Execute(null);
         };
         Opened += async (_, _) =>
         {
@@ -24,7 +26,7 @@ public partial class MainWindow : Window
                     or DraftState.PreparingExisting or DraftState.ReviewingExisting or DraftState.AcceptingExisting
                     or DraftState.Interrupted or DraftState.JournalDenied or DraftState.JournalFailed
                     or DraftState.InvalidTransition or DraftState.Declined or DraftState.SimulationEnded
-                    or DraftState.ReviewWrite or DraftState.Verified or DraftState.ClosedUnresolved))
+                    or DraftState.ReviewWrite or DraftState.Verified or DraftState.Acknowledging or DraftState.ClosedUnresolved))
                     StatusText.Focus();
             };
             await model.RecoverAsync();

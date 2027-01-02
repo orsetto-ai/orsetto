@@ -590,12 +590,22 @@ public sealed class JournalTests : IDisposable
             journal.AcknowledgeUnresolvedAsync(intent, source.Token, source.Cancel));
         using var model = ReviewModel();
         await model.RecoverAsync();
+        var cancel = model.CancelAcknowledgmentCommand;
+        Assert.False(cancel.CanExecute(null));
         model.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(model.State) && model.State == DraftState.Acknowledging) model.Stop();
+            if (e.PropertyName != nameof(model.State) || model.State != DraftState.Acknowledging) return;
+            Assert.True(model.CanCancelAcknowledgment);
+            Assert.True(cancel.CanExecute(null));
+            Assert.False(model.CancelExistingReportCommand.CanExecute(null));
+            cancel.Execute(null);
+            Assert.False(cancel.CanExecute(null));
+            Assert.Equal(DraftState.Acknowledging, model.State);
+            Assert.False(model.CanConfigure);
         };
         await model.AcknowledgeUnresolvedCommand.ExecuteAsync(null);
         Assert.Equal(DraftState.ReviewWrite, model.State);
+        Assert.False(cancel.CanExecute(null));
         Assert.True(model.CanAcknowledge);
         Assert.True(model.AcknowledgeUnresolvedCommand.CanExecute(null));
         Assert.False(model.CanConfigure);
@@ -894,6 +904,25 @@ public sealed class JournalTests : IDisposable
         Assert.Equal(RunEvent.WriteIntent, (await new DraftJournal(directory).RecoverAsync(default))?.Last);
         Assert.Equal(Proposal, File.ReadAllText(Destination));
         Assert.Equal(0, recorder.Count);
+    }
+
+    [NtfsFact]
+    public async Task StaleExistingAcceptanceReportsThatTheJournalMustBeReopened()
+    {
+        var intent = await InterruptAsync(WritePoint.Saved);
+        using var model = ReviewModel();
+        await model.RecoverAsync();
+        await model.PrepareExistingReportCommand.ExecuteAsync(null);
+        Assert.Equal(DraftState.ReviewingExisting, model.State);
+        await new DraftJournal(directory).AcknowledgeUnresolvedAsync(intent, default);
+
+        await model.AcceptExistingReportCommand.ExecuteAsync(null);
+        Assert.Equal(DraftState.ReviewWrite, model.State);
+        Assert.Contains("Could not confirm whether the local journal recorded your acceptance", model.Status);
+        Assert.Contains("Reopen the app to check the journal", model.Status);
+        Assert.False(model.AcceptExistingReportCommand.CanExecute(null));
+        Assert.Equal(RunEvent.ClosedUnresolved, (await new DraftJournal(directory).RecoverAsync(default))?.Last);
+        Assert.Equal(Proposal, File.ReadAllText(Destination));
     }
 
     [NtfsTheory]

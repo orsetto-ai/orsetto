@@ -15,7 +15,7 @@ public enum DraftState
     PreparingExisting, ReviewingExisting, AcceptingExisting
 }
 
-internal enum ReportComparison { NotChecked, Match, Mismatch, Unavailable, Cancelled, Denied, Unsupported }
+internal enum ReportComparison { NotChecked, Match, Mismatch, Unavailable, Cancelled, Denied, Unsupported, AcceptanceUnconfirmed }
 
 public sealed class DraftViewModel : ObservableObject, IDisposable
 {
@@ -49,6 +49,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             () => ShowExistingDecision && existingReview is not null);
         CancelExistingReportCommand = new RelayCommand(() => { if (CanCancelExisting) Stop(); }, () => CanCancelExisting);
         AcknowledgeUnresolvedCommand = new AsyncRelayCommand(AcknowledgeUnresolvedAsync, () => CanAcknowledge);
+        CancelAcknowledgmentCommand = new RelayCommand(CancelAcknowledgment, () => CanCancelAcknowledgment);
         this.createClient = createClient;
         SelectCommand = new AsyncRelayCommand(() => SelectAsync(pickFolder), () => CanConfigure);
         ActionCommand = new AsyncRelayCommand(ToggleAsync, () => destination is not null &&
@@ -76,6 +77,10 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     public bool CanCancelExisting => !disposed && State is DraftState.PreparingExisting or DraftState.ReviewingExisting;
     /// <summary>Close the uncertain attempt without verifying or changing the report.</summary>
     public AsyncRelayCommand AcknowledgeUnresolvedCommand { get; }
+    public RelayCommand CancelAcknowledgmentCommand { get; }
+    public string CancelAcknowledgmentLabel => this["CancelAcknowledgment"];
+    public bool CanCancelAcknowledgment => !disposed && State == DraftState.Acknowledging &&
+        pending is { IsCancellationRequested: false };
     /// <summary>Explicit acknowledgment for the displayed run only.</summary>
     public string AcknowledgeUnresolvedLabel => this["AcknowledgeUnresolved"];
     /// <summary>Explains the consequence of leaving the original write unresolved.</summary>
@@ -97,6 +102,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     public string PreviewLabel => this["Preview"];
     public string Status => this[State switch
     {
+        DraftState.Acknowledging when pending?.IsCancellationRequested == true => "AcknowledgmentCancelRequested",
         DraftState.Stopped when destination is null => "RecoveredStopped",
         DraftState.Failed when destination is null => "RecoveredFailed",
         DraftState.Pending when preview is null => "RecoveredPending",
@@ -113,6 +119,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         DraftState.ReviewWrite when comparison == ReportComparison.Match => "ComparisonMatch",
         DraftState.ReviewWrite when comparison == ReportComparison.Mismatch => "ComparisonMismatch",
         DraftState.ReviewWrite when comparison == ReportComparison.Unavailable => "ComparisonUnavailable",
+        DraftState.ReviewWrite when comparison == ReportComparison.AcceptanceUnconfirmed => "AcceptanceUnconfirmed",
         DraftState.ReviewWrite when comparison == ReportComparison.Cancelled => "ExistingCancelled",
         DraftState.ReviewWrite when comparison == ReportComparison.Denied => "ExistingDenied",
         DraftState.ReviewWrite when comparison == ReportComparison.Unsupported => "ExistingUnsupported",
@@ -147,6 +154,8 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ShowExistingDecision));
             OnPropertyChanged(nameof(CanCancelExisting));
             OnPropertyChanged(nameof(CanAcknowledge));
+            OnPropertyChanged(nameof(CanCancelAcknowledgment));
+            CancelAcknowledgmentCommand.NotifyCanExecuteChanged();
             PrepareExistingReportCommand.NotifyCanExecuteChanged();
             AcceptExistingReportCommand.NotifyCanExecuteChanged();
             CancelExistingReportCommand.NotifyCanExecuteChanged();
@@ -309,6 +318,9 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         }
         finally
         {
+            // Without a confirmed receipt, the journal may still have committed the decision.
+            if (accept && run?.Last == RunEvent.WriteIntent)
+                comparison = ReportComparison.AcceptanceUnconfirmed;
             if (result != DraftState.ReviewingExisting || disposed || source.IsCancellationRequested)
             {
                 ReleaseExisting();
@@ -317,6 +329,16 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             pending = null;
             if (!disposed) State = result;
         }
+    }
+
+    private void CancelAcknowledgment()
+    {
+        if (!CanCancelAcknowledgment) return;
+        // Only the journal result can tell us whether cancellation preceded commit.
+        pending?.Cancel();
+        OnPropertyChanged(nameof(CanCancelAcknowledgment));
+        CancelAcknowledgmentCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(Status));
     }
 
     private async Task AcknowledgeUnresolvedAsync()

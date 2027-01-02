@@ -19,6 +19,10 @@
       </Button>
       <TextBlock x:Name="StatusText" Text="{Binding Status}" TextWrapping="Wrap" AutomationProperties.Name="{Binding Status}"
                  AutomationProperties.LiveSetting="Polite" Focusable="True"/>
+      <Button IsVisible="{Binding CanCancelAcknowledgment}" Command="{Binding CancelAcknowledgmentCommand}"
+              AutomationProperties.Name="{Binding CancelAcknowledgmentLabel}">
+        <TextBlock Text="{Binding CancelAcknowledgmentLabel}" TextWrapping="Wrap"/>
+      </Button>
       <SelectableTextBlock Text="{Binding RunDetails}" TextWrapping="Wrap" AutomationProperties.Name="{Binding RunDetails}"/>
       <TextBlock Text="{Binding PreviewLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <TextBox Text="{Binding Draft, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"

@@ -40,6 +40,7 @@
   <data name="CancelExisting" xml:space="preserve"><value>Cancel existing report review</value></data>
   <data name="AcceptExisting" xml:space="preserve"><value>Accept and record the current match only (no report write)</value></data>
   <data name="AcceptingExisting" xml:space="preserve"><value>Rechecking the locked report and recording the current match in the local journal. No report will be written.</value></data>
+  <data name="AcceptanceUnconfirmed" xml:space="preserve"><value>Could not confirm whether the local journal recorded your acceptance of the current match. Reopen the app to check the journal before continuing. The original write remains uncertain. No report write will be retried.</value></data>
   <data name="ReconciledExisting" xml:space="preserve"><value>The journal records that you accepted a matching existing report at review time. This does not prove who created it or that it has remained unchanged. Review the destination and intended draft again. The original write remains uncertain. Acknowledge it as unresolved before starting another run. No write will be retried.</value></data>
   <data name="ExistingCancelled" xml:space="preserve"><value>Review cancelled. The original write remains uncertain. Select the folder again for a new review. No write will be retried.</value></data>
   <data name="ExistingDenied" xml:space="preserve"><value>Access denied. The original write remains uncertain. Select the folder again for a new review. No write will be retried.</value></data>
@@ -49,7 +50,9 @@
   <data name="ComparisonUnavailable" xml:space="preserve"><value>Comparison unavailable. The evidence or file could not be checked. The report remains unverified. No write will be retried.</value></data>
   <data name="UnresolvedWarning" xml:space="preserve"><value>The report may be missing, incomplete or changed. Closing this review is final. It will not verify, retry or delete the report.</value></data>
   <data name="AcknowledgeUnresolved" xml:space="preserve"><value>I understand this write is unverified. Close this run as unresolved and allow a new run without changing the report.</value></data>
-  <data name="Acknowledging" xml:space="preserve"><value>Recording the acknowledgment in the local journal…</value></data>
+  <data name="Acknowledging" xml:space="preserve"><value>Recording the acknowledgment in the local journal… Press Escape to request cancellation before it is recorded.</value></data>
+  <data name="CancelAcknowledgment" xml:space="preserve"><value>Cancel acknowledgment</value></data>
+  <data name="AcknowledgmentCancelRequested" xml:space="preserve"><value>Cancellation requested. Checking whether the journal already recorded the acknowledgment…</value></data>
   <data name="ClosedUnresolved" xml:space="preserve"><value>Closed as unresolved. This acknowledgment did not verify, approve, retry or delete the report. You can start a new run.</value></data>
   <data name="ReviewWrite" xml:space="preserve"><value>Review required. The original write is uncertain and the current report is unverified. Choose the original folder to compare the report or to review an existing match for separate acceptance. Selecting a folder does not approve anything. No write will be retried.</value></data>
   <data name="RecoveredReceipt" xml:space="preserve"><value>The journal records earlier verification for this run: the created file and its exact contents matched the reviewed report while the exclusive create handle was held. The current report is unverified and still requires review. Select the original folder for a read-only comparison; comparison does not prove continuity since that receipt. No write will be retried.</value></data>
