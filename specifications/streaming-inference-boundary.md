@@ -92,6 +92,11 @@ was interrupted, or that the desktop has a production no-egress boundary.
 Detailed metrics and earlier failed attempts are in the
 [trained proof record](../prototypes/OfflineInference/README.md#separate-trained-model-candidate).
 
+A [later trained run](https://github.com/orsetto-ai/orsetto/actions/runs/53307057335)
+observed SDK terminal cancellation after a delivered update without holding
+publication, no committed turn, cleanup and a successful subsequent request.
+It did not establish that native computation was active at cancellation.
+
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
 It demonstrates partial text, cancellation, timeout, unavailability and failure;
 its output is not model inference. It will keep the send action unavailable while
