@@ -1,10 +1,15 @@
 # Streaming inference boundary
 
 **Issue #28: incomplete.** The desktop prototype still uses its synthetic fixture
-client. `StreamingChatClient` is an opt-in `IChatClient` wrapper over an injected
-backend, not a Foundry integration. No native backend or factory is supplied.
-The wrapper does not initialize the SDK, download a model, or persist request
-content. A typed unavailable-model failure carries the name separately from its
+client. A narrowly scoped Foundry Local backend now accepts an existing
+`ChatSession`, enables streaming, and maps system, user and assistant text
+messages. It rejects all non-null `ChatOptions` and unsupported message or
+response content rather than silently ignoring them. It has not been wired into
+the app and does not provide a session/model factory. It does not initialize the
+SDK, download a model, or persist request content. Its tests cover message and
+option mapping only; they do not exercise native inference or resource cleanup.
+`StreamingChatClient` remains an opt-in `IChatClient` wrapper over an injected
+backend. A typed unavailable-model failure carries the name separately from its
 generic diagnostic message. Callers must not log an untrusted name.
 
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
