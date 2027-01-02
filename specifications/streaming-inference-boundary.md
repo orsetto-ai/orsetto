@@ -27,15 +27,15 @@ registration index, but compatibility with the selected public-cache model and
 its runtime components remains unverified. These observations do not establish
 an egress boundary.
 
-In a Windows-only synthetic probe, an ordinary process successfully connected
-to two public IPv4 addresses on TCP port 443. A separate process launched in
-an AppContainer with zero token capabilities and no inherited handles received
-socket error 10013 for both connections. The disposable AppContainer profile
-was removed afterward. A separate system DNS lookup succeeded outside the
-container but failed inside it with socket error 11001. These observations do
-not prove that all DNS requests or direct connections are blocked, or establish
-IPv6, UDP, IPC, brokered-transfer or SDK isolation. The probes did not
-initialize Foundry, run a model or change firewall settings.
+In Windows-only synthetic probes, an ordinary process successfully connected
+to two public IPv4 addresses and two public IPv6 addresses on TCP port 443.
+Separate processes launched in an AppContainer with zero token capabilities and
+no inherited handles received socket error 10013 for each connection. Each
+disposable AppContainer profile was removed afterward. A system DNS lookup
+succeeded outside the container but failed inside it with socket error 11001.
+These observations do not prove that all DNS requests or direct connections
+are blocked, or establish UDP, IPC, brokered-transfer or SDK isolation. The
+probes did not initialize Foundry, run a model or change firewall settings.
 
 The backend contract requires serialized updates and a task that completes only
 after the underlying producer and per-request cleanup have finished. The wrapper
