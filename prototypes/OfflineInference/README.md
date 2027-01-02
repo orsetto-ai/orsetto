@@ -131,6 +131,26 @@ any other limit. The trained proof will remain at 4 GiB and the synthetic proof
 at 2 GiB. This will not establish a desktop hardware requirement or excuse
 another resource failure.
 
+The [6 GiB observation run](https://github.com/orsetto-ai/orsetto/actions/runs/53339863766)
+at `cf1e5ad82850b014ca5c50d687136bdefa0b5e9c` completed all six cases:
+
+```json
+{"agent_case":2,"agent_denied":1,"agent_failure":3,"agent_invalid":0,"agent_malformed":0,"agent_missing":0,"agent_model_requests":8,"agent_observed_cases":6,"agent_repeated":1,"agent_tool_invocations":4,"agent_valid":1,"agent_witness":3,"agent_witness_case_2":3,"agent_witness_case_3":4,"agent_witness_case_5":2,"cleanup_failed":0,"error":1,"passed":0,"stage":17}
+```
+
+The valid read/receipt/final, repeated-ID rejection and denied-grant cases
+passed. The unoffered-name, malformed-argument and missing-tool generation
+probes were unsupported: the model substituted a name, substituted arguments,
+and proposed a call instead of the requested text, respectively. Actual
+dispatcher outcomes, receipt provenance, counts and inference idleness were
+checked before each case was recorded. The total was eight model requests
+and four actual synthetic reads, not the eight/two all-supported expectation.
+The overall proof and workflow remain failed; no unsupported case counts as
+passed. Cleanup completed normally. The issue's disposable-checkpoint boundary
+permits recording these unsupported combinations, not claiming full native
+proposal-generation support. Native memory peak and desktop integration remain
+unverified.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not
