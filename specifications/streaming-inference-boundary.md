@@ -105,6 +105,12 @@ not ProcessInfo. Do not set a CI marker in a desktop run to reach the SDK's
 CI-only hard-disable branch. Sources: [managed configuration][managed-config],
 [native telemetry][native-telemetry].
 
+An [upstream feature request][telemetry-request] asks for a complete telemetry
+opt-out across Foundry Local and its runtime components. Its reporter also
+describes telemetry queues outside the configured application data directory
+on Windows with SDK 2.2.1. That report has not been verified for the pinned
+2.5.0 SDK or other platforms and does not establish a mitigation.
+
 In SDK 2.5.0, `GetCachedModelsAsync()` on the default public catalog is not an
 offline guard: [cached-model enumeration populates the catalog][cached-models],
 and [public catalog population attempts a live fetch][public-catalog] before
@@ -195,6 +201,7 @@ transitions. These tests are not evidence of native SDK behavior.
 [local-catalog]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/local_model_catalog.cc#L220-L240
 [managed-config]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cs/src/Configuration.cs
 [native-telemetry]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/telemetry/one_ds_telemetry.cc#L208-L238
+[telemetry-request]: https://github.com/microsoft/Foundry-Local/issues/1254
 [winhttp]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/http/http_client.cc#L98-L108
 [1ds-proxy]: https://github.com/microsoft/cpp_client_telemetry/blob/v3.10.309.1/lib/http/HttpClient_WinHttp.cpp#L1541-L1550
 [winml-ensure]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/ep_detection/winml_ep_bootstrapper.cc#L141-L170
