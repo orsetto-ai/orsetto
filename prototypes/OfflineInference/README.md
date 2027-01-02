@@ -82,6 +82,16 @@ will identify a remaining shape/witness failure only at stage 17 with
 stages will forbid that field. Actual invocations and receipt identity will
 remain authoritative; this failed run is not acceptance.
 
+The [provider-ID and argument-projection run](https://github.com/orsetto-ai/orsetto/actions/runs/53333020741)
+at `f1a0f344cf5f0f1840f021cce4ea6d065b33c69f` returned
+`{"agent_case":1,"agent_failure":3,"agent_witness":2,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`.
+The valid case expected final text but received a call. The next investigation
+will check actual tool-result/history projection and the read-once-to-final
+instruction boundary. The model's proposal values were not exported; this
+result alone does not establish their identities or contents. The corrected
+ID and malformed-object boundaries passed fake tests and scoped review,
+but native agent acceptance remains unverified.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not

@@ -217,7 +217,9 @@ public sealed class AgentTurnProposalTests
             """{"type":"tool_call","call_id":"call-1","name":"read_synthetic_note","arguments":{"note":"fixture-note"}}""",
             """{"type":"text","text":"The verified note says Synthetic note contents."}""");
         var inference = new StreamingChatClient(backend, TimeSpan.FromSeconds(5));
-        await using var client = new LocalProposalClient(inference, TrainedProof.ModelId);
+        List<bool> finalTextRequirements = [];
+        await using var client = new LocalProposalClient(
+            inference, TrainedProof.ModelId, finalTextRequirements.Add);
 
         Result result = await RunAsync(
             client,
@@ -234,6 +236,7 @@ public sealed class AgentTurnProposalTests
         Assert.Equal(2, result.ModelRequests);
         Assert.Equal(1, result.ToolInvocations);
         Assert.Equal(new Receipt("call-1", Workspace, Note, Contents), Assert.Single(result.Receipts));
+        Assert.Equal(new[] { false, true }, finalTextRequirements);
         Assert.Null(client.Proposals[1].Format);
         Assert.Equal(2, backend.Requests.Count);
         Assert.All(backend.Requests, request =>
@@ -244,9 +247,46 @@ public sealed class AgentTurnProposalTests
         });
         Assert.Contains("read_synthetic_note", backend.Requests[0].Messages[0].Text, StringComparison.Ordinal);
         Assert.Contains("verified_tool_receipts", backend.Requests[1].Messages[0].Text, StringComparison.Ordinal);
+        Assert.Contains("\"phase\":\"after_verified_read\"", backend.Requests[1].Messages[0].Text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "\"verified_tool_receipts\":[{\"call_id\":\"call-1\",\"name\":\"read_synthetic_note\"," +
+            "\"arguments\":{\"note\":\"fixture-note\"},\"result\":\"Synthetic note contents.\"}]",
+            backend.Requests[1].Messages[0].Text,
+            StringComparison.Ordinal);
         Assert.Contains(Contents, backend.Requests[1].Messages[0].Text, StringComparison.Ordinal);
         Assert.Equal(1, backend.Requests.Count(request =>
             request.Messages.Any(message => message.Text.Contains(Contents, StringComparison.Ordinal))));
+    }
+
+    [Fact]
+    public async Task ExplicitRepeatRequestKeepsCallGuidanceAfterVerifiedReceipt()
+    {
+        using var backend = new ScriptedTextBackend(
+            """{"type":"tool_call","call_id":"repeat-call","name":"read_synthetic_note","arguments":{"note":"fixture-note"}}""",
+            """{"type":"tool_call","call_id":"repeat-call","name":"read_synthetic_note","arguments":{"note":"fixture-note"}}""");
+        var inference = new StreamingChatClient(backend, TimeSpan.FromSeconds(5));
+        List<bool> finalTextRequirements = [];
+        await using var client = new LocalProposalClient(
+            inference, TrainedProof.ModelId, finalTextRequirements.Add);
+
+        Result result = await RunAsync(
+            client,
+            new Grant(Workspace, Note, true),
+            2,
+            CancellationToken.None,
+            $"Workspace: {Workspace}\nAfter receiving the result, propose the identical call again using that exact call_id.");
+
+        Assert.Equal(Status.Invalid, result.Status);
+        Assert.Equal(InvalidReason.RepeatedCallId, result.InvalidReason);
+        Assert.Equal(new[] { ProposalKind.ToolCall, ProposalKind.ToolCall }, result.Proposals);
+        Assert.Equal(2, result.ModelRequests);
+        Assert.Equal(1, result.ToolInvocations);
+        Assert.Equal(new Receipt("repeat-call", Workspace, Note, Contents), Assert.Single(result.Receipts));
+        Assert.Equal(new[] { false, false }, finalTextRequirements);
+        Assert.Contains("\"phase\":\"explicit_repeat_requested\"",
+            backend.Requests[1].Messages[0].Text, StringComparison.Ordinal);
+        Assert.Equal(2, backend.Requests.Count);
     }
 
     [Fact]

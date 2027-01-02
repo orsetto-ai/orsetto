@@ -12,7 +12,7 @@ internal interface IFoundryStreamingSession : IDisposable
     ulong TurnCount { get; }
     void SetStreaming();
     void UndoTurns(ulong count);
-    Task<FinishReason> RunAsync(IReadOnlyList<FoundryMessageInput> messages,
+    Task<FinishReason> RunAsync(IReadOnlyList<FoundryMessageInput> messages, RequestOptions? requestOptions,
         Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken);
 }
 
@@ -20,22 +20,25 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
 {
     private readonly object gate = new();
     private readonly IFoundryStreamingSession session;
+    private readonly Func<RequestOptions?>? requestOptions;
     private bool running;
     private bool disposed;
 
     // An empty session transfers to this adapter for exclusive use and disposal.
     // The caller must not retain access after transfer; populated sessions stay caller-owned.
     internal FoundryLocalStreamingBackend(ChatSession session, Action<FinishReason>? observeFinal = null,
-        Action<bool, ulong>? observeCancellation = null)
-        : this(new NativeSession(session, observeFinal, observeCancellation)) { }
+        Action<bool, ulong>? observeCancellation = null, Func<RequestOptions?>? requestOptions = null)
+        : this(new NativeSession(session, observeFinal, observeCancellation), requestOptions) { }
 
-    internal FoundryLocalStreamingBackend(IFoundryStreamingSession session)
+    internal FoundryLocalStreamingBackend(IFoundryStreamingSession session,
+        Func<RequestOptions?>? requestOptions = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         if (session.TurnCount != 0)
             throw new ArgumentException("The adapter requires an empty, exclusively owned session.", nameof(session));
 
         this.session = session;
+        this.requestOptions = requestOptions;
         try
         {
             session.SetStreaming();
@@ -127,7 +130,9 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
                 if (session.TurnCount != 0) throw new InferenceFailedException();
             }
             cancellationToken.ThrowIfCancellationRequested();
-            ValidateFinishReason(await session.RunAsync(inputs, publish, cancellationToken).ConfigureAwait(false));
+            RequestOptions? perRequestOptions = requestOptions?.Invoke();
+            ValidateFinishReason(await session.RunAsync(
+                inputs, perRequestOptions, publish, cancellationToken).ConfigureAwait(false));
         }
         finally
         {
@@ -166,7 +171,8 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
         public void UndoTurns(ulong count) => session.UndoTurns(count);
 
         public async Task<FinishReason> RunAsync(IReadOnlyList<FoundryMessageInput> messages,
-            Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
+            RequestOptions? requestOptions, Func<ChatResponseUpdate, ValueTask> publish,
+            CancellationToken cancellationToken)
         {
             using var request = new Request();
             foreach (var message in messages)
@@ -174,6 +180,8 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
                 cancellationToken.ThrowIfCancellationRequested();
                 request.AddItem(new MessageItem(message.Role, message.Text));
             }
+            if (requestOptions is not null)
+                request.SetOptions(requestOptions);
 
             await using var response = session.ProcessStreamingRequestAsync(request, cancellationToken);
             try

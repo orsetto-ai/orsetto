@@ -85,6 +85,34 @@ public sealed class FoundryLocalStreamingBackendTests
         Assert.Equal(new[] { 1UL }, session.UndoCounts);
     }
 
+    [Fact]
+    public async Task RequestOptionsAreAppliedPerCallRatherThanRetainedBySession()
+    {
+        RequestOptions initial = new()
+        {
+            AdditionalOptions = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["guidance_data"] = "initial"
+            }
+        };
+        RequestOptions final = new()
+        {
+            AdditionalOptions = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["guidance_data"] = "final"
+            }
+        };
+        Queue<RequestOptions?> options = new([initial, final]);
+        var session = new RetainingSession();
+        using var backend = new FoundryLocalStreamingBackend(session, () => options.Dequeue());
+
+        await backend.RunAsync(First, null, _ => ValueTask.CompletedTask, CancellationToken.None);
+        await backend.RunAsync(First, null, _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Equal(new RequestOptions?[] { initial, final }, session.AppliedRequestOptions);
+        Assert.Empty(options);
+    }
+
     public static IEnumerable<object?[]> InvalidRequests()
     {
         yield return [Array.Empty<ChatMessage>(), null];
@@ -380,6 +408,7 @@ public sealed class FoundryLocalStreamingBackendTests
         internal List<FoundryMessageInput> History { get; } = [];
         internal List<FoundryMessageInput[]> Contexts { get; } = [];
         internal List<ulong> UndoCounts { get; } = [];
+        internal List<RequestOptions?> AppliedRequestOptions { get; } = [];
         internal Queue<SessionCall> Planned { get; } = [];
         internal ulong CompletedTurns { get; set; }
         internal bool StreamingEnabled { get; private set; }
@@ -415,10 +444,12 @@ public sealed class FoundryLocalStreamingBackendTests
         }
 
         public async Task<FinishReason> RunAsync(IReadOnlyList<FoundryMessageInput> messages,
-            Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
+            RequestOptions? requestOptions, Func<ChatResponseUpdate, ValueTask> publish,
+            CancellationToken cancellationToken)
         {
             Assert.False(running);
             running = true;
+            AppliedRequestOptions.Add(requestOptions);
             var call = Planned.Count == 0 ? new SessionCall() : Planned.Dequeue();
             Contexts.Add([.. History, .. messages]);
             call.Entered.SetResult();

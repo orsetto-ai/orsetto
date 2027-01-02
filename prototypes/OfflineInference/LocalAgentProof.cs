@@ -150,14 +150,26 @@ internal static class LocalAgentProof
         }
         """;
 
+    internal const string FinalTextGuidanceSchema = """
+        {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["text"] },
+            "text": { "type": "string", "minLength": 1 }
+          },
+          "required": ["type", "text"],
+          "additionalProperties": false
+        }
+        """;
+
     // The outer envelope is fixed; arguments stay structurally open so malformed values remain observable.
-    internal static RequestOptions CreateStructuredProposalRequestOptions() => new()
+    internal static RequestOptions CreateStructuredProposalRequestOptions(bool requireFinalText = false) => new()
     {
         Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false },
         AdditionalOptions = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["guidance_type"] = "json_schema",
-            ["guidance_data"] = ProposalGuidanceSchema
+            ["guidance_data"] = requireFinalText ? FinalTextGuidanceSchema : ProposalGuidanceSchema
         }
     };
 
@@ -363,20 +375,14 @@ internal static class LocalAgentProof
             await model.LoadAsync();
 
             ChatSession session = new(model);
-            FoundryLocalStreamingBackend backend;
-            try
-            {
-                session.SetOptions(CreateStructuredProposalRequestOptions());
-                backend = new FoundryLocalStreamingBackend(session);
-            }
-            catch
-            {
-                session.Dispose();
-                throw;
-            }
+            bool requireFinalText = false;
+            FoundryLocalStreamingBackend backend = new(
+                session,
+                requestOptions: () => CreateStructuredProposalRequestOptions(requireFinalText));
 
             inference = new StreamingChatClient(backend, TrainedProof.TurnLimit);
-            localClient = new AgentTurnFixture.LocalProposalClient(inference, TrainedProof.ModelId);
+            localClient = new AgentTurnFixture.LocalProposalClient(
+                inference, TrainedProof.ModelId, value => requireFinalText = value);
 
             result["stage"] = 17;
             await VerifyCase(

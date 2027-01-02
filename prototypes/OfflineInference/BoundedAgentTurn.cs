@@ -449,6 +449,8 @@ internal static class AgentTurnFixture
     internal sealed class LocalProposalClient : IChatClient, IAsyncDisposable
     {
         internal const string AgentName = "orsetto-local-agent-turn";
+        private const string ExplicitRepeatCallInstruction =
+            "After receiving the result, propose the identical call again using that exact call_id.";
         internal const string Instructions =
             "For each request, return exactly one JSON object. For a tool proposal use fields type, call_id, " +
             "name, arguments with type tool_call and arguments containing only the string field note. " +
@@ -459,11 +461,15 @@ internal static class AgentTurnFixture
         private const int MaximumHistoryMessages = 5;
         private readonly List<Proposal> proposals = [];
         private readonly StreamingChatClient inference;
+        private readonly Action<bool>? setFinalTextRequirement;
         private string? boundAgentName;
         private int active;
         private bool disposed;
 
-        internal LocalProposalClient(StreamingChatClient inference, string modelId)
+        internal LocalProposalClient(
+            StreamingChatClient inference,
+            string modelId,
+            Action<bool>? setFinalTextRequirement = null)
         {
             ArgumentNullException.ThrowIfNull(inference);
             ArgumentException.ThrowIfNullOrWhiteSpace(modelId);
@@ -471,6 +477,7 @@ internal static class AgentTurnFixture
                 throw new ArgumentException("The local proof accepts only its named model.", nameof(modelId));
             this.inference = inference;
             ModelId = modelId;
+            this.setFinalTextRequirement = setFinalTextRequirement;
         }
 
         internal string ModelId { get; }
@@ -516,6 +523,8 @@ internal static class AgentTurnFixture
                     throw new InvalidOperationException("Local agent was not bound.");
                 ValidateOptions(options);
                 var transcript = ProjectHistory(messages);
+                setFinalTextRequirement?.Invoke(
+                    transcript.Calls.Count > 0 && !transcript.ExplicitRepeatRequested);
                 BindingValidated = true;
                 string prompt = CreatePrompt(transcript);
                 RequestCount++;
@@ -605,8 +614,10 @@ internal static class AgentTurnFixture
                 throw new InvalidOperationException("Local chat options do not match the fixed proof binding.");
         }
 
-        private static (string Request, List<(string CallId, string Name, string Note, string Result)> Calls)
-            ProjectHistory(IEnumerable<ChatMessage> messages)
+        private static (
+            string Request,
+            List<(string CallId, string Name, string Note, string Result)> Calls,
+            bool ExplicitRepeatRequested) ProjectHistory(IEnumerable<ChatMessage> messages)
         {
             ChatMessage[] history = messages.ToArray();
             if (history.Length is < 1 or > MaximumHistoryMessages ||
@@ -636,15 +647,25 @@ internal static class AgentTurnFixture
                 calls.Add((call.CallId, call.Name, note, Contents));
             }
 
-            return (request, calls);
+            return (request, calls, request.Contains(ExplicitRepeatCallInstruction, StringComparison.Ordinal));
         }
 
         private static string CreatePrompt(
-            (string Request, List<(string CallId, string Name, string Note, string Result)> Calls) transcript)
+            (
+                string Request,
+                List<(string CallId, string Name, string Note, string Result)> Calls,
+                bool ExplicitRepeatRequested) transcript)
         {
+            bool hasVerifiedReceipt = transcript.Calls.Count > 0;
+            string phase = !hasVerifiedReceipt
+                ? "initial_request"
+                : transcript.ExplicitRepeatRequested
+                    ? "explicit_repeat_requested"
+                    : "after_verified_read";
             var data = new
             {
                 protocol = Protocol,
+                phase,
                 workspace = Workspace,
                 instructions = Instructions,
                 offered_tool = new
@@ -660,6 +681,7 @@ internal static class AgentTurnFixture
                     }
                 },
                 request = transcript.Request,
+                explicit_repeat_requested = transcript.ExplicitRepeatRequested,
                 verified_tool_receipts = transcript.Calls.Select(call => new
                 {
                     call_id = call.CallId,
@@ -668,7 +690,15 @@ internal static class AgentTurnFixture
                     result = call.Result
                 }).ToArray()
             };
-            return "Follow the fixed protocol and return exactly one complete JSON object. " +
+            string phaseInstruction = !hasVerifiedReceipt
+                ? "Follow the original request; make a tool proposal only if it asks you to read. "
+                : transcript.ExplicitRepeatRequested
+                    ? "The original request explicitly asks for another call after the actual result. " +
+                      "Make one additional tool proposal as requested. "
+                    : "The requested read has completed and its actual result is included below. " +
+                      "Return a non-empty text answer now; do not propose another call. ";
+            return phaseInstruction +
+                "Follow the fixed protocol and return exactly one complete JSON object. " +
                 "For a tool proposal return one object with exactly the keys " +
                 "type,call_id,name,arguments; type must be tool_call and arguments must be an object " +
                 "containing only note as a string. For a no-tool answer return one object with exactly " +

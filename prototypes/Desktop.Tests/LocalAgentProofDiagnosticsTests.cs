@@ -524,6 +524,29 @@ public sealed class LocalAgentProofDiagnosticsTests
     }
 
     [Fact]
+    public void PostReceiptGuidanceStructurallyRequiresFinalText()
+    {
+        var options = LocalAgentProof.CreateStructuredProposalRequestOptions(requireFinalText: true);
+        using JsonDocument schema = JsonDocument.Parse(options.AdditionalOptions["guidance_data"]);
+        JsonElement root = schema.RootElement;
+
+        Assert.Equal("object", root.GetProperty("type").GetString());
+        Assert.False(root.TryGetProperty("anyOf", out _));
+        Assert.Equal(
+            new[] { "type", "text" },
+            root.GetProperty("required").EnumerateArray().Select(field => field.GetString()));
+        Assert.False(root.GetProperty("additionalProperties").GetBoolean());
+        JsonElement properties = root.GetProperty("properties");
+        Assert.Equal("text", Assert.Single(
+            properties.GetProperty("type").GetProperty("enum").EnumerateArray()).GetString());
+        Assert.Equal("string", properties.GetProperty("text").GetProperty("type").GetString());
+        Assert.Equal(1, properties.GetProperty("text").GetProperty("minLength").GetInt32());
+        Assert.DoesNotContain("call_id", options.AdditionalOptions["guidance_data"]);
+        Assert.DoesNotContain(AgentTurnFixture.Tool, options.AdditionalOptions["guidance_data"]);
+        Assert.DoesNotContain(AgentTurnFixture.Note, options.AdditionalOptions["guidance_data"]);
+    }
+
+    [Fact]
     public void MalformedProposalIsClassifiedAsParseFailure()
     {
         AgentTurnFixture.Proposal malformed = new(
