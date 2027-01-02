@@ -128,6 +128,15 @@ scope walk, and it does not reconcile a journal or record a receipt. The experim
 establishes normal application continuity nor counts independent system-wide accesses. Losing
 the observer leaves the existing review-only recovery unchanged.
 
+A second isolated test creates the synthetic report with read sharing enabled,
+duplicates the writer's handles and terminates the child. A fresh read-only
+open with compatible sharing then matches the retained file identity and bytes,
+while new write opens and file or folder renames remain denied. It also checks
+that these restrictions remain after the fresh reader closes. This does not
+test a new picker grant, transfer a handle to a restarted desktop process, count
+independent mutations or produce a receipt. It is not integrated into the writer
+and does not change the review-only recovery behavior.
+
 The Windows NTFS Release tests kill a child before create (zero creates), after flush, after binding and after receipt (one create each). Only the last case retains a receipt. The parent counts successful create callbacks over a pipe and checks two reopens. Tests attempt edits and renames while the handle is held, then delete and recreate identical bytes after interruption without assuming that NTFS reused an ID. A separate matching comparison with the original file proves that a match alone does not promote an intent. Counts cover this writer, **not** independent system-wide access observation.
 
 This assumes a trusted disposable journal and local NTFS volume. It cannot detect edits subsequently undone, defend against journal forgery or cloned volumes, or guarantee power-loss durability. A crash can leave an empty or partial file. Other filesystems, macOS and Linux remain unsupported for writes and reconciliation.

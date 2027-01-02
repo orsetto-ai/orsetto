@@ -87,6 +87,95 @@ public sealed class HandleContinuityTests
         });
     }
 
+    [NtfsFact]
+    public async Task RetainedReadSharingHandlePermitsFreshReadButNotWritesOrRenamesAfterChildExit()
+    {
+        var fixture = Guid.NewGuid().ToString("N");
+        var directory = Path.GetFullPath(fixture);
+        var selected = Path.Combine(directory, "selected");
+        var destination = Path.Combine(selected, "weekly-report.md");
+        var start = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+            ArgumentList = { typeof(HandleContinuityTests).Assembly.Location, "handle-continuity-read-sharing", fixture }
+        };
+        Process? child = null;
+        await RunWithCleanupAsync(async () =>
+        {
+            Directory.CreateDirectory(selected);
+            child = Process.Start(start) ?? throw new InvalidOperationException("Child did not start.");
+            var line = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.NotNull(line);
+            var values = line.Split(' ');
+            Assert.Equal(2, values.Length);
+            Assert.False(child.HasExited);
+            using var process = OpenProcess(0x0040, false, child.Id); // PROCESS_DUP_HANDLE
+            Check(process);
+            using (var folder = Duplicate(process, long.Parse(values[0])))
+            using (var file = Duplicate(process, long.Parse(values[1])))
+            {
+                Assert.False(child.HasExited);
+                if (!child.HasExited) child.Kill();
+                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+                var folderIdentity = Identity(folder);
+                using (var currentFolder = OpenMetadata(selected, directory: true))
+                    Assert.Equal(folderIdentity, Identity(currentFolder));
+                var fileIdentity = Identity(file);
+                // Share checks are bidirectional: a fresh reader must share the retained writer's access.
+                Assert.Throws<IOException>(() => File.OpenHandle(destination,
+                    FileMode.Open, FileAccess.Read, FileShare.Read));
+                using (var reader = File.OpenHandle(destination,
+                    FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    Assert.Equal(fileIdentity, Identity(reader));
+                    Assert.Equal(Expected.Length, RandomAccess.GetLength(reader));
+                    var actual = new byte[Expected.Length];
+                    Assert.Equal(actual.Length, RandomAccess.Read(reader, actual, 0));
+                    Assert.Equal(Expected, actual);
+                    Assert.Throws<IOException>(() => File.OpenHandle(destination,
+                        FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
+                    Assert.Throws<IOException>(() => File.Move(destination, destination + ".moved"));
+                    Assert.Throws<IOException>(() => Directory.Move(selected, selected + ".moved"));
+                }
+
+                // Closing the fresh reader must not release the original writer's restrictions.
+                Assert.Throws<IOException>(() => File.OpenHandle(destination,
+                    FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
+                Assert.Throws<IOException>(() => File.Move(destination, destination + ".moved"));
+                Assert.Throws<IOException>(() => Directory.Move(selected, selected + ".moved"));
+                file.Dispose();
+                Assert.Throws<ObjectDisposedException>(() => RandomAccess.GetLength(file));
+            }
+
+            // Observer loss is fail-closed for handle evidence. Identical bytes can be recreated;
+            // this path read is not continuity evidence, a restored permission or a receipt.
+            File.Delete(destination);
+            File.WriteAllBytes(destination, Expected);
+            Assert.Equal(Expected, File.ReadAllBytes(destination));
+        },
+        () =>
+        {
+            if (child is not null && !child.HasExited) child.Kill();
+            return Task.CompletedTask;
+        },
+        async () =>
+        {
+            if (child is not null)
+                await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        },
+        () =>
+        {
+            child?.Dispose();
+            return Task.CompletedTask;
+        },
+        () =>
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+            return Task.CompletedTask;
+        });
+    }
+
     [Fact]
     public async Task CleanupReportsOriginalAndAllCleanupFailures()
     {
@@ -140,6 +229,20 @@ public sealed class HandleContinuityTests
         using var folder = OpenMetadata(selected, directory: true);
         using var file = File.OpenHandle(Path.Combine(selected, "weekly-report.md"),
             FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        RandomAccess.Write(file, Expected, 0);
+        RandomAccess.FlushToDisk(file);
+        Console.WriteLine($"{folder.DangerousGetHandle().ToInt64()} {file.DangerousGetHandle().ToInt64()}");
+        Console.Out.Flush();
+        Console.ReadLine();
+    }
+
+    internal static void RunReadSharingChild(string fixture)
+    {
+        if (!Guid.TryParseExact(fixture, "N", out _)) throw new ArgumentException("Invalid fixture.", nameof(fixture));
+        var selected = Path.Combine(Path.GetFullPath(fixture), "selected");
+        using var folder = OpenMetadata(selected, directory: true);
+        using var file = File.OpenHandle(Path.Combine(selected, "weekly-report.md"),
+            FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read);
         RandomAccess.Write(file, Expected, 0);
         RandomAccess.FlushToDisk(file);
         Console.WriteLine($"{folder.DangerousGetHandle().ToInt64()} {file.DangerousGetHandle().ToInt64()}");
