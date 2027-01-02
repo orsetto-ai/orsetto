@@ -237,10 +237,56 @@ class ProofTests(unittest.TestCase):
             {"passed": 0, "stage": 5, "error": 99},
             {"passed": 0, "stage": 5, "error": "synthetic secret"},
             {"passed": 0, "stage": 5, "error": 4, "sdk_log": "synthetic secret"},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 9},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": -1},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 1.0},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": True},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": "synthetic secret"},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": {"path": "synthetic"}},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_code": 3},
+            {"passed": 0, "stage": 6, "error": 4, "sdk_error_category": 3},
+            {"passed": 0, "stage": 5, "error": 1, "sdk_error_category": 3},
+            {"passed": 1, "stage": 3, "error": 0, "sdk_error_category": 3},
         ]:
             with self.subTest(result=result):
                 with self.assertRaises(ValueError):
                     run.read_result(archive(result), True)
+
+    def test_initialization_categories_are_allowlisted_and_preserved(self):
+        for category in range(9):
+            artifact = {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": category}
+            with self.subTest(category=category):
+                result = run.read_result(archive(artifact), True)
+                self.assertEqual(result, artifact)
+                self.assertEqual(run.ProofFailure(5, 4, result["sdk_error_category"]).report(),
+                                 {**artifact, "cleanup_failed": 0})
+
+    def test_failure_report_rejects_invalid_initialization_categories(self):
+        for stage, error, category in [(5, 4, 9), (5, 4, True), (5, 4, 1.0),
+                                       (6, 4, 1), (5, 1, 1)]:
+            with self.subTest(stage=stage, error=error, category=category):
+                with self.assertRaises(ValueError):
+                    run.ProofFailure(stage, error, category)
+
+    def test_initialization_category_survives_cleanup_failure(self):
+        primary = run.ProofFailure(5, 4, 7)
+        with self.assertRaises(run.ProofFailure) as failure:
+            try:
+                raise primary
+            finally:
+                def fail_cleanup():
+                    raise OSError("synthetic secret")
+                run.cleanup(fail_cleanup, 36)
+        self.assertIs(failure.exception, primary)
+        self.assertEqual(primary.report(),
+                         {"passed": 0, "stage": 5, "error": 4,
+                          "sdk_error_category": 7, "cleanup_failed": 1})
+        self.assertNotIn("synthetic secret", str(primary))
+
+    def test_positive_control_rejects_initialization_category(self):
+        with self.assertRaises(ValueError):
+            run.read_result(archive({"passed": 0, "stage": 1, "error": 4,
+                                     "sdk_error_category": 0}), False)
 
     def test_missing_failure_artifact_and_inconsistent_exit_are_not_success(self):
         identifier = "a" * 64

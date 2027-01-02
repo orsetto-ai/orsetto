@@ -309,6 +309,17 @@ Example failure, containing only fixed codes:
 | 34 / 35 | Numeric artifact validation / exit-status consistency |
 | 36 / 40 / 41 | Container / private context / image removal |
 
+When `CreateAsync` itself throws a `FoundryLocalException`, a failed stage-5
+result will additionally contain `sdk_error_category`: **0** for a null code,
+**1** for Ok, **2** NotImplemented, **3** Internal, **4** InvalidArgument,
+**5** InvalidUsage, **6** OperationCancelled, **7** Network and **8** for any
+unknown code. These are fixed categories, not raw numeric SDK values. Native
+cancellation normally becomes `OperationCanceledException`, not a coded
+exception. Only the directly caught exception is inspected; inner exceptions
+and their contents are not. Absence of the field does not identify a cause.
+Stage 5 also includes checks outside `CreateAsync`, and the earlier 5/4 result
+contained no SDK category and cannot be retrospectively classified.
+
 Error categories will be **0** success, **1** condition/validation failure,
 **2** unexpected cancellation, **3** timeout, **4** SDK/runtime/host operation
 failure, **5** unavailable or invalid artifact, **6** inconsistent exit status,

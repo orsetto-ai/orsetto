@@ -199,7 +199,7 @@ internal static class Program
     {
         result["stage"] = (double)ProofStage.Initialization;
         Require(!FoundryLocalManager.IsInitialized);
-        await FoundryLocalManager.CreateAsync(new Configuration
+        await InitializationDiagnostics.CreateAsync(() => FoundryLocalManager.CreateAsync(new Configuration
         {
             AppName = "orsetto-offline-proof",
             AppDataDir = "/state/app",
@@ -208,7 +208,7 @@ internal static class Program
             DisableNonessentialTelemetry = true,
             UseSharedHost = false,
             Web = null
-        }, NullLogger.Instance);
+        }, NullLogger.Instance), result);
         using FoundryLocalManager manager = FoundryLocalManager.Instance;
         Require(manager.Urls is null);
         result["stage"] = (double)ProofStage.Model;

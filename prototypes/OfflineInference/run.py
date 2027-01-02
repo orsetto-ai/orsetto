@@ -39,20 +39,27 @@ RESULT_KEYS = {
     "terminal_results", "peak_working_set_bytes", "second_turn", "busy_rejected",
     "cancel_cleanup_ms", "timeout_cleanup_ms", "unavailable_model",
 }
+SDK_ERROR_CATEGORIES = frozenset(range(9))
 NATIVE_FAILURE_STAGES = {0, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 HOST_STAGES = {20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36, 40, 41}
 
 
 class ProofFailure(ValueError):
-    def __init__(self, stage, error):
+    def __init__(self, stage, error, sdk_error_category=None):
         require(stage in NATIVE_FAILURE_STAGES | HOST_STAGES | {1})
         require(error in {1, 2, 3, 4, 5, 6, 7})
+        require(sdk_error_category is None or (stage == 5 and error == 4 and type(sdk_error_category) is int
+                                               and sdk_error_category in SDK_ERROR_CATEGORIES))
         super().__init__("Proof failed.")
         self.stage, self.error, self.cleanup_failed = int(stage), int(error), False
+        self.sdk_error_category = sdk_error_category
 
     def report(self):
-        return {"passed": 0, "stage": self.stage, "error": self.error,
-                "cleanup_failed": int(self.cleanup_failed)}
+        result = {"passed": 0, "stage": self.stage, "error": self.error,
+                  "cleanup_failed": int(self.cleanup_failed)}
+        if self.sdk_error_category is not None:
+            result["sdk_error_category"] = self.sdk_error_category
+        return result
 
 
 @contextmanager
@@ -233,14 +240,20 @@ def read_result(archive, offline):
         source = bundle.extractfile(members[0])
         require(source is not None)
         result = json.loads(source.read())
-    require(type(result) is dict and set(result) <= RESULT_KEYS)
+    require(type(result) is dict and set(result) <= RESULT_KEYS | {"sdk_error_category"})
     require(all(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 2**53
                 for value in result.values()))
     require(result.get("passed") in {0, 1})
+    if "sdk_error_category" in result:
+        require(offline and result["passed"] == 0 and result.get("stage") == 5 and result.get("error") == 4)
+        require(type(result["sdk_error_category"]) is int
+                and result["sdk_error_category"] in SDK_ERROR_CATEGORIES)
     if result["passed"] == 0:
         require(result.get("stage") in (NATIVE_FAILURE_STAGES if offline else {0, 1}))
         require(result.get("error") in {1, 2, 3, 4})
-        return {name: int(result[name]) for name in ("passed", "stage", "error")}
+        names = ("passed", "stage", "error", "sdk_error_category") if "sdk_error_category" in result \
+            else ("passed", "stage", "error")
+        return {name: int(result[name]) for name in names}
     require(result.get("error") == 0 and result.get("stage") == (3 if offline else 1))
     if offline:
         require(set(result) == RESULT_KEYS)
@@ -282,7 +295,7 @@ def run_container(seccomp, offline):
             archive = command("docker", "cp", f"{identifier}:/state/result.json", "-", timeout=30)
             result = read_result(archive, offline)
         if result["passed"] == 0:
-            raise ProofFailure(result["stage"], result["error"])
+            raise ProofFailure(result["stage"], result["error"], result.get("sdk_error_category"))
         with phase(35, error=6):
             require(exit_code == b"0")
         return result
@@ -309,7 +322,8 @@ def main():
             (context / "Desktop").mkdir()
             (context / "model").mkdir()
             (context / "docker-config").mkdir()
-            for name in ("OfflineInference.csproj", "NuGet.Config", "Program.cs", "packages.lock.json"):
+            for name in ("OfflineInference.csproj", "NuGet.Config", "Program.cs",
+                         "InitializationDiagnostics.cs", "packages.lock.json"):
                 source = root / name
                 require(source.is_file() and not source.is_symlink())
                 shutil.copyfile(source, context / "OfflineInference" / name)
