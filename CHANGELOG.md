@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.11.0] - 2027-01-02
+
+This planning pre-release adds controlled host lifecycle behavior to the structural foundation, not production jobs or model integration.
+
+### Added
+
+- **Single desktop host** - Start one in-process Generic Host from local in-memory configuration, without a web server, profile configuration or cloud fallback.
+- **Confirmed quit and visible failure** - Cancel work, request a recovery checkpoint and await service shutdown and disposal within a bounded wait. Keep unconfirmed shutdown visible; closing anyway is a separate warned choice, not successful cleanup or a retry.
+- **Recovery and shutdown checkpoint** - Exercise synthetic delayed services, reopen a real isolated SQLite checkpoint and retain late cleanup without relabeling failures. Native Windows launch, Quit and close were exercised; keyboard delivery, assistive technology and other desktop platforms remain unverified.
+
 ## [0.10.0] - 2027-01-02
 
 This planning pre-release adds a structural foundation, not a production application or a promoted disposable harness.
