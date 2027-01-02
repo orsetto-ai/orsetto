@@ -27,6 +27,13 @@ registration index, but compatibility with the selected public-cache model and
 its runtime components remains unverified. These observations do not establish
 an egress boundary.
 
+The SDK's desktop Windows HTTP client selects [WinHTTP][winhttp]. Its pinned
+1DS dependency also uses WinHTTP with [automatic proxy discovery][1ds-proxy].
+Windows ML provider preparation calls [WinMLEpEnsureReadyAsync][winml-ensure];
+the Windows-side transport and process for that operation remain unverified.
+These source observations are not verification of the installed binaries or
+proof that an AppContainer blocks proxy and brokered paths.
+
 In Windows-only synthetic probes, an ordinary process successfully connected
 to two public IPv4 addresses and two public IPv6 addresses on TCP port 443.
 Separate processes launched in an AppContainer with zero token capabilities and
@@ -75,3 +82,6 @@ transitions. These tests are not evidence of native SDK behavior.
 [cached-models]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/base_model_catalog.cc#L581-L607
 [public-catalog]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/azure_model_catalog.cc#L168-L209
 [local-catalog]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/catalog/local_model_catalog.cc#L220-L240
+[winhttp]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/http/http_client.cc#L98-L108
+[1ds-proxy]: https://github.com/microsoft/cpp_client_telemetry/blob/v3.10.309.1/lib/http/HttpClient_WinHttp.cpp#L1541-L1550
+[winml-ensure]: https://github.com/microsoft/Foundry-Local/blob/v2.5.0/sdk_v2/cpp/src/ep_detection/winml_ep_bootstrapper.cc#L141-L170
