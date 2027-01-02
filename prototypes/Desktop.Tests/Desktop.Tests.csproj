@@ -9,6 +9,11 @@
     <StartupObject>Desktop.Tests.PrototypeTestProcess</StartupObject>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../OfflineInference/InitializationDiagnostics.cs" Link="InitializationDiagnostics.cs" />
+    <Compile Include="../OfflineInference/Program.cs" Link="OfflineInferenceProgram.cs" />
+    <Compile Include="../OfflineInference/TrainedProof.cs" Link="TrainedProof.cs" />
+    <None Include="../OfflineInference/run.py" Link="OfflineInference/run.py"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../Desktop/Desktop.csproj" />
     <PackageReference Include="Microsoft.Agents.AI" Version="1.25.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

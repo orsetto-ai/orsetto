@@ -1,0 +1,41 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:Desktop"
+        x:Class="Desktop.StreamingWindow" x:DataType="local:StreamingViewModel"
+        Title="{Binding Title}" Width="660" Height="720">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="24" Spacing="10">
+      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="23" TextWrapping="Wrap"/>
+      <TextBlock Text="{Binding Notice}" TextWrapping="Wrap"/>
+      <TextBlock Text="{Binding ScenarioLabel}" TextWrapping="Wrap"/>
+      <ComboBox ItemsSource="{Binding Scenarios}" SelectedIndex="{Binding ScenarioIndex, Mode=TwoWay}"
+                HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding ScenarioLabel}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="x:String">
+            <TextBlock Text="{Binding .}" TextWrapping="Wrap"/>
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <TextBlock Text="{Binding PromptLabel}" TextWrapping="Wrap"/>
+      <TextBox x:Name="PromptBox" Text="{Binding Prompt, Mode=TwoWay}" AcceptsReturn="True"
+               MinHeight="70" MaxHeight="160" TextWrapping="Wrap" AutomationProperties.Name="{Binding PromptLabel}">
+        <TextBox.KeyBindings>
+          <KeyBinding Gesture="Ctrl+Enter" Command="{Binding SendCommand}"/>
+        </TextBox.KeyBindings>
+      </TextBox>
+      <Button x:Name="SendButton" Command="{Binding SendCommand}" AutomationProperties.Name="{Binding SendLabel}">
+        <TextBlock Text="{Binding SendLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <Button x:Name="StopButton" Command="{Binding StopCommand}" AutomationProperties.Name="{Binding StopLabel}">
+        <TextBlock Text="{Binding StopLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" AutomationProperties.Name="{Binding Status}"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock Text="{Binding Availability}" TextWrapping="Wrap" AutomationProperties.Name="{Binding Availability}"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock Text="{Binding ResponseLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+      <TextBox Text="{Binding Response, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+               MinHeight="150" TextWrapping="Wrap" AutomationProperties.Name="{Binding ResponseLabel}"/>
+    </StackPanel>
+  </ScrollViewer>
+</Window>
