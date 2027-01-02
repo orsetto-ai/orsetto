@@ -1,6 +1,6 @@
 # Three-OS solution checks
 
-Issue #39, part of #1, will add unprivileged pull request checks for the actual
+Issue #39, part of #2, will add unprivileged pull request checks for the actual
 [solution targets](foundation-solution.md), separately from the opt-in native
 inference proof. The [graduation hold](prototype-graduation.md) will remain
 unchanged: headless CI will not establish desktop UI or native model support.
@@ -8,7 +8,7 @@ unchanged: headless CI will not establish desktop UI or native model support.
 ## Boundaries
 
 The workflow will run restore, Release build and real synthetic tests on hosted
-Windows 2025, macOS 15 and Ubuntu 24.04 runners. Each matrix leg will finish
+Windows 2025, macOS 15 Intel and Ubuntu 24.04 runners. Each matrix leg will finish
 independently so one failure cannot cancel the other platform observations.
 It will select a stable .NET 10 SDK under the existing root SDK policy.
 
