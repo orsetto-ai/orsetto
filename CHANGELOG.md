@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.1] - 2027-01-02
+
+This planning pre-release records a graduation decision, not a production release or support expansion.
+
+### Changed
+
+- **Desktop graduation held** - Retain the Windows NTFS scripted restart checkpoint while marking macOS/Linux desktop hardware, native inference, cancellation latency and independent access auditing unverified. Record the observed approval, denial and recovery outcomes without treating configured timeouts or historical receipts as stronger evidence.
+- **Foundation handoff bounded** - Permit only structural .NET 10 foundation work next. The disposable harness will not be promoted, and native/platform/permission verification will remain rollout gates.
+
 ## [0.9.0] - 2027-01-02
 
 This planning pre-release completes a scripted disposable report checkpoint, not a production application or native desktop integration.
