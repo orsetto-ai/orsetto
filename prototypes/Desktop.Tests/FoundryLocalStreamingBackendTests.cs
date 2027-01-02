@@ -55,4 +55,21 @@ public sealed class FoundryLocalStreamingBackendTests
         Assert.Throws<NotSupportedException>(() => FoundryLocalStreamingBackend.ValidateOptions(
             new ChatOptions { Temperature = 0.2f }));
     }
+
+    [Fact]
+    public void NormalStopIsAccepted()
+    {
+        FoundryLocalStreamingBackend.ValidateFinishReason(FinishReason.Stop);
+    }
+
+    [Theory]
+    [InlineData(FinishReason.Length)]
+    [InlineData(FinishReason.Error)]
+    [InlineData(FinishReason.None)]
+    [InlineData(FinishReason.ToolCalls)]
+    [InlineData((FinishReason)999)]
+    public void NonStopFinishReasonsDoNotReportCompletion(FinishReason reason)
+    {
+        Assert.Throws<InferenceFailedException>(() => FoundryLocalStreamingBackend.ValidateFinishReason(reason));
+    }
 }

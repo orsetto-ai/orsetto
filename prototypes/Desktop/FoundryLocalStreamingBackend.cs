@@ -48,6 +48,12 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
             throw new NotSupportedException("The selected Foundry Local session does not support these chat options.");
     }
 
+    internal static void ValidateFinishReason(FinishReason reason)
+    {
+        if (reason != FinishReason.Stop)
+            throw new InferenceFailedException();
+    }
+
     public async Task RunAsync(IEnumerable<ChatMessage> messages, ChatOptions? options,
         Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
     {
@@ -80,6 +86,7 @@ internal sealed class FoundryLocalStreamingBackend : IStreamingBackend
         }
 
         using var finalResponse = await response.FinalResponse.ConfigureAwait(false);
+        ValidateFinishReason(finalResponse.FinishReason);
     }
 
     public void Dispose() => session.Dispose();

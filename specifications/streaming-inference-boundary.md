@@ -6,8 +6,12 @@ client. A narrowly scoped Foundry Local backend now accepts an existing
 messages. It rejects all non-null `ChatOptions` and unsupported message or
 response content rather than silently ignoring them. It has not been wired into
 the app and does not provide a session/model factory. It does not initialize the
-SDK, download a model, or persist request content. Its tests cover message and
-option mapping only; they do not exercise native inference or resource cleanup.
+SDK, download a model, or persist request content. Its tests cover message,
+option and finish-reason mapping only; they do not exercise native inference or
+resource cleanup.
+The adapter treats a final `Stop` as completion and other finish reasons as a
+sanitized failure, so a length-limited response is not reported as complete.
+Synthetic tests cover this mapping; native finish behavior remains unverified.
 `StreamingChatClient` remains an opt-in `IChatClient` wrapper over an injected
 backend. A typed unavailable-model failure carries the name separately from its
 generic diagnostic message. Callers must not log an untrusted name.

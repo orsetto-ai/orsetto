@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Microsoft.AI.Foundry.Local;
 using Microsoft.Extensions.AI;
 using Xunit;
 
@@ -353,6 +354,26 @@ public sealed class StreamingChatClientTests
         Assert.False(await stream.MoveNextAsync().AsTask().WaitAsync(Limit));
     }
 
+    [Theory]
+    [InlineData(FinishReason.Length)]
+    [InlineData(FinishReason.Error)]
+    public async Task NonStopFinishAfterPartialUpdatesDoesNotComplete(FinishReason reason)
+    {
+        var backend = new ControlledBackend();
+        using var client = new StreamingChatClient(backend, TimeSpan.FromMinutes(1));
+        await using var stream = client.GetStreamingResponseAsync(Request).GetAsyncEnumerator();
+        var first = stream.MoveNextAsync().AsTask();
+        var call = await backend.NextAsync();
+        call.FinishReason = reason;
+        call.Produce.SetResult();
+        Assert.True(await first.WaitAsync(Limit));
+        Assert.True(await stream.MoveNextAsync().AsTask().WaitAsync(Limit));
+        await call.Cleaning.Task.WaitAsync(Limit);
+        call.Cleanup.SetResult();
+        await Assert.ThrowsAsync<InferenceFailedException>(() => stream.MoveNextAsync().AsTask().WaitAsync(Limit));
+        Assert.False(await stream.MoveNextAsync().AsTask().WaitAsync(Limit));
+    }
+
     [Fact]
     public async Task DisposeWaitsForProducerAndCleanupBeforeDisposingBackend()
     {
@@ -554,6 +575,7 @@ public sealed class StreamingChatClientTests
             }
             if (call.Unavailable) throw new ModelUnavailableException("synthetic-model");
             if (call.Fault) throw new InvalidOperationException("synthetic prompt in provider error");
+            if (call.FinishReason is { } reason) FoundryLocalStreamingBackend.ValidateFinishReason(reason);
         }
 
         public void Dispose()
@@ -603,6 +625,7 @@ public sealed class StreamingChatClientTests
         internal bool Fault { get; set; }
         internal bool CallbackFault { get; set; }
         internal bool Unavailable { get; set; }
+        internal FinishReason? FinishReason { get; set; }
     }
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
