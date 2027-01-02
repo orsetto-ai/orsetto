@@ -130,6 +130,20 @@ runtime, isolation or model pins; the temporary PR-label trigger was removed and
 the workflow is dispatch-only again. Windows and macOS native execution remain
 untested for this extension.
 
+The proposed trained stage 15 will preserve the SDK-created local registration
+after the first client, model and manager finish cleanup. A fresh SDK manager in
+the same process will resolve the same named model without re-registration,
+verify its cached flag and exact directory before loading, and complete one
+ordered turn with one observed `Stop` final response and no overlap. It will then
+unregister the model and dispose the fresh manager. Missing, uncached or
+changed-path registrations must prevent loading; initialization and cleanup
+failures will be sanitized and never retried. If fresh initialization fails, the
+old manager will not be reused: container cleanup will discard the private state.
+The trained parser will require `cached_restart_resolved=1` and
+`cached_restart_turn=1`. This extension has not been run natively. It is
+SDK-manager reinitialization, not process restart, crash recovery, public
+SDK-downloaded cache compatibility or native desktop integration.
+
 For the pinned generator path, source inspection identifies a limitation:
 the [request cancellation bridge](https://github.com/microsoft/Foundry-Local/blob/b67031d25e6abce0ce1b333a3d656eca06a745b5/sdk_v2/cpp/src/api/request_admission.cc)
 sets the request cancellation state; the embedded backend does not register a

@@ -171,6 +171,24 @@ network access; only the native container is confined.
 
 ## Authorized run results
 
+The proposed trained stage 15 will dispose the first SDK manager after all its
+clients and models have completed cleanup, preserving only the SDK-created local
+catalog registration. A fresh manager in the same process will use the same
+disposable state directories and telemetry-disabled configuration. It must
+resolve the model by name without re-registering, verify the cached flag and exact
+registered directory before loading, and complete one ordered streaming turn with
+one observed `Stop` final response and no overlap. Only then will it unregister
+the model and dispose the fresh manager. The parser will require
+`cached_restart_resolved=1` and `cached_restart_turn=1`.
+
+This extension has not been run natively. Missing, uncached or changed-path
+registration must fail before loading; initialization, inference and cleanup
+failures must not be retried or converted into success. If fresh initialization
+fails, no disposed manager will be reused for unregistration: the confined
+container's private state will be discarded by the existing container cleanup.
+This is SDK-manager reinitialization, not process restart, crash recovery,
+production desktop integration or an SDK-downloaded public-cache fixture.
+
 The [authorized GitHub-hosted run](https://github.com/orsetto-ai/orsetto/actions/runs/53292504991) used commit
 `5b4b4da28f6f3fa70c1494418f57f003e8677f11` and returned only the
 allowlisted numeric failure. A separately authorized

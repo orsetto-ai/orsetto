@@ -166,6 +166,7 @@ class TrainedProofTests(unittest.TestCase):
             "cancel_cleanup_ms": 2, "timeout_cleanup_ms": 60, "unavailable_model": 1,
             "native_cancel_won": 1, "native_cancel_cleanup_ms": 3, "native_cancel_recovery": 1,
             "native_timeout_won": 1, "native_timeout_cleanup_ms": 60, "native_timeout_recovery": 1,
+            "cached_restart_resolved": 1, "cached_restart_turn": 1,
         }
         self.assertEqual(run.read_result(archive(result), True, trained=True), result)
         with self.assertRaises(ValueError):
@@ -179,7 +180,8 @@ class TrainedProofTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run.read_result(archive(result), True, trained=True)
         result["terminal_results"] = 1
-        for key in ("native_cancel_won", "native_cancel_recovery", "native_timeout_won", "native_timeout_recovery"):
+        for key in ("native_cancel_won", "native_cancel_recovery", "native_timeout_won", "native_timeout_recovery",
+                    "cached_restart_resolved", "cached_restart_turn"):
             for invalid in (0, 2, 0.5, True):
                 with self.subTest(key=key, invalid=invalid):
                     changed = dict(result, **{key: invalid})
@@ -211,6 +213,16 @@ class TrainedProofTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run.read_result(archive(result), offline)
 
+    def test_trained_restart_failure_is_sanitized_and_not_allowed_in_synthetic_mode(self):
+        result = {"passed": 0, "stage": 15, "error": 4, "cached_restart_resolved": 1}
+        self.assertEqual(run.read_result(archive(result), True, trained=True),
+                         {"passed": 0, "stage": 15, "error": 4})
+        self.assertEqual(run.ProofFailure(15, 4).report(),
+                         {"passed": 0, "stage": 15, "error": 4, "cleanup_failed": 0})
+        for offline in (False, True):
+            with self.assertRaises(ValueError):
+                run.read_result(archive(result), offline)
+
     def test_candidate_files_are_copied_before_inspection_and_start(self):
         identifier = "a" * 64
         info = container()
@@ -224,6 +236,7 @@ class TrainedProofTests(unittest.TestCase):
             "cancel_cleanup_ms": 2, "timeout_cleanup_ms": 60, "unavailable_model": 1,
             "native_cancel_won": 1, "native_cancel_cleanup_ms": 3, "native_cancel_recovery": 1,
             "native_timeout_won": 1, "native_timeout_cleanup_ms": 60, "native_timeout_recovery": 1,
+            "cached_restart_resolved": 1, "cached_restart_turn": 1,
         }
         import json
         with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=[

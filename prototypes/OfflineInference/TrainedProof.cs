@@ -41,17 +41,40 @@ internal static class TrainedProof
     {
         result["stage"] = 5;
         Require(!FoundryLocalManager.IsInitialized);
-        await InitializationDiagnostics.CreateAsync(() => FoundryLocalManager.CreateAsync(new Configuration
+        await InitializationDiagnostics.CreateAsync(
+            () => FoundryLocalManager.CreateAsync(CreateConfiguration(), NullLogger.Instance), result);
+        FoundryLocalManager manager = FoundryLocalManager.Instance;
+        await CompleteWithCleanupAsync(RegisterAndRunAsync(manager, result), () =>
         {
-            AppName = "orsetto-offline-proof",
-            AppDataDir = "/state/app",
-            ModelCacheDir = "/state/models",
-            LogsDir = "/state/logs",
-            DisableNonessentialTelemetry = true,
-            UseSharedHost = false,
-            Web = null
-        }, NullLogger.Instance), result);
-        using FoundryLocalManager manager = FoundryLocalManager.Instance;
+            manager.Dispose();
+            return Task.CompletedTask;
+        });
+
+        result["stage"] = 15;
+        Require(!FoundryLocalManager.IsInitialized);
+        await FoundryLocalManager.CreateAsync(CreateConfiguration(), NullLogger.Instance);
+        FoundryLocalManager restarted = FoundryLocalManager.Instance;
+        await CompleteWithCleanupAsync(RunRestartAsync(restarted, manager, result), () =>
+        {
+            restarted.Dispose();
+            return Task.CompletedTask;
+        });
+        Require(!FoundryLocalManager.IsInitialized);
+    }
+
+    private static Configuration CreateConfiguration() => new()
+    {
+        AppName = "orsetto-offline-proof",
+        AppDataDir = "/state/app",
+        ModelCacheDir = "/state/models",
+        LogsDir = "/state/logs",
+        DisableNonessentialTelemetry = true,
+        UseSharedHost = false,
+        Web = null
+    };
+
+    private static async Task RegisterAndRunAsync(FoundryLocalManager manager, Dictionary<string, double> result)
+    {
         Require(manager.Urls is null);
         result["stage"] = 6;
         ICatalog catalog = await manager.GetCatalogAsync(CatalogType.Local);
@@ -63,10 +86,67 @@ internal static class TrainedProof
         Task turns = RunTurns(catalog, result);
         await CompleteWithCleanupAsync(turns, () =>
         {
-            if (turns.IsCompletedSuccessfully) result["stage"] = 12;
+            // Preserve SDK-created registration only after successful cleanup,
+            // so the fresh manager must resolve it without another registration.
+            if (turns.IsCompletedSuccessfully) return Task.CompletedTask;
             return catalog.UnregisterModelAsync(ModelId);
         });
         Require(manager.Urls is null);
+    }
+
+    private static async Task RunRestartAsync(FoundryLocalManager manager, FoundryLocalManager previous,
+        Dictionary<string, double> result)
+    {
+        Require(!ReferenceEquals(manager, previous));
+        Require(manager.Urls is null);
+        ICatalog catalog = await manager.GetCatalogAsync(CatalogType.Local);
+        await CompleteWithCleanupAsync(RunRestartTurnAsync(catalog, result),
+            () => catalog.UnregisterModelAsync(ModelId));
+        Require(manager.Urls is null);
+    }
+
+    private static async Task RunRestartTurnAsync(ICatalog catalog, Dictionary<string, double> result)
+    {
+        IModel? loaded = null;
+        TurnEvidence evidence = new();
+        RecordingBackend? backend = null;
+
+        async Task<StreamingChatClient> CreateClient(IModel model)
+        {
+            Require(string.Equals(model.Id, ModelId, StringComparison.Ordinal));
+            result["cached_restart_resolved"] = 1;
+            loaded = model;
+            await model.LoadAsync();
+            RecordingBackend candidate = new(CreateInference(model, () => evidence), () => evidence);
+            try
+            {
+                StreamingChatClient client = new(candidate, TurnLimit);
+                backend = candidate;
+                return client;
+            }
+            catch
+            {
+                candidate.Dispose();
+                throw;
+            }
+        }
+
+        async Task RunClientAsync()
+        {
+            await using StreamingChatClient client = await CreateCachedNamedClientAsync(
+                ModelId, name => catalog.GetModelVariantAsync(name),
+                model => model.IsCachedAsync(), model => model.GetPathAsync(), "/model", CreateClient);
+            await CompleteTurn(client, evidence,
+                [new ChatMessage(ChatRole.User, "Say hello again.")], Stopwatch.StartNew());
+            Require(backend is not null && backend.Active == 0 && backend.MaximumActive == 1
+                && client.TakeFailure() is null);
+        }
+
+        await CompleteWithCleanupAsync(RunClientAsync(), async () =>
+        {
+            if (loaded is not null) await loaded.UnloadAsync();
+        });
+        result["cached_restart_turn"] = 1;
     }
 
     internal static async Task CompleteWithCleanupAsync(Task operation, Func<Task> cleanup)
@@ -103,6 +183,35 @@ internal static class TrainedProof
         Require(string.Equals(Path.GetFullPath(await getPath()), Path.GetFullPath(expectedPath), StringComparison.Ordinal));
     }
 
+    internal static Task<TClient> CreateCachedNamedClientAsync<TModel, TClient>(
+        string name, Func<string, Task<TModel?>> resolve, Func<TModel, Task<bool>> isCached,
+        Func<TModel, Task<string>> getPath, string expectedPath, Func<TModel, Task<TClient>> create)
+        where TModel : class =>
+        CreateNamedClientAsync(name, resolve, async model =>
+        {
+            await VerifyCachedPathAsync(() => isCached(model), () => getPath(model), expectedPath);
+            return await create(model);
+        });
+
+    private static FoundryLocalStreamingBackend CreateInference(IModel model, Func<TurnEvidence?> getEvidence)
+    {
+        ChatSession session = new(model);
+        try
+        {
+            session.SetOptions(new RequestOptions
+            {
+                Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false }
+            });
+            return new FoundryLocalStreamingBackend(session, reason => getEvidence()?.ObserveFinal(reason),
+                (canceled, turns) => getEvidence()?.ObserveCancellation(canceled, turns));
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
+    }
+
     private static async Task RunTurns(ICatalog catalog, Dictionary<string, double> result)
     {
         IModel? loaded = null;
@@ -118,27 +227,9 @@ internal static class TrainedProof
         {
             creationAttempts++;
             Require(string.Equals(model.Id, ModelId, StringComparison.Ordinal));
-            await VerifyCachedPathAsync(() => model.IsCachedAsync(), () => model.GetPathAsync(), "/model");
             loaded = model;
             await model.LoadAsync();
-            ChatSession session = new(model);
-            FoundryLocalStreamingBackend inference;
-            try
-            {
-                session.SetOptions(new RequestOptions
-                {
-                    Search = new SearchOptions { MaxOutputTokens = 256, DoSample = false }
-                });
-                inference = new FoundryLocalStreamingBackend(session, reason => evidence?.ObserveFinal(reason),
-                    (canceled, turns) => evidence?.ObserveCancellation(canceled, turns));
-            }
-            catch
-            {
-                session.Dispose();
-                throw;
-            }
-
-            RecordingBackend candidate = new(inference, () => evidence);
+            RecordingBackend candidate = new(CreateInference(model, () => evidence), () => evidence);
             try
             {
                 StreamingChatClient client = new(candidate, TurnLimit, () =>
@@ -171,8 +262,9 @@ internal static class TrainedProof
             const string missingName = "orsetto-missing:1";
             try
             {
-                await using StreamingChatClient unexpected = await CreateNamedClientAsync(
-                    missingName, name => catalog.GetModelVariantAsync(name), CreateClient);
+                await using StreamingChatClient unexpected = await CreateCachedNamedClientAsync(
+                    missingName, name => catalog.GetModelVariantAsync(name),
+                    model => model.IsCachedAsync(), model => model.GetPathAsync(), "/model", CreateClient);
                 throw new InvalidOperationException("Unavailable model was accepted.");
             }
             catch (ModelUnavailableException failure) when (failure.ModelName == missingName)
@@ -181,8 +273,9 @@ internal static class TrainedProof
             }
             result["unavailable_model"] = 1;
             result["stage"] = 6;
-            await using StreamingChatClient client = await CreateNamedClientAsync(
-                ModelId, name => catalog.GetModelVariantAsync(name), CreateClient);
+            await using StreamingChatClient client = await CreateCachedNamedClientAsync(
+                ModelId, name => catalog.GetModelVariantAsync(name),
+                model => model.IsCachedAsync(), model => model.GetPathAsync(), "/model", CreateClient);
             await ExerciseClient(client, backend ?? throw new InvalidOperationException("Client creation failed."),
                 deadline, nativeDeadline, result,
                 value => evidence = value, () => useDeadline = true, () => useNativeDeadline = true);

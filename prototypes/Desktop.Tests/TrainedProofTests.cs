@@ -10,6 +10,86 @@ namespace Desktop.Tests;
 
 public sealed class TrainedProofTests
 {
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("uncached")]
+    [InlineData("wrong-path")]
+    public async Task CachedNamedClientRejectsUnavailableRegistrationBeforeLoading(string condition)
+    {
+        object model = new();
+        string expected = Path.Combine(Path.GetTempPath(), "synthetic-registered");
+        int cached = 0;
+        int paths = 0;
+        int creations = 0;
+        Func<Task<object>> create = () => TrainedProof.CreateCachedNamedClientAsync(
+            "synthetic-registered", name => Task.FromResult<object?>(condition == "missing" ? null : model),
+            selected =>
+            {
+                Assert.Same(model, selected);
+                cached++;
+                return Task.FromResult(condition != "uncached");
+            },
+            selected =>
+            {
+                Assert.Same(model, selected);
+                paths++;
+                return Task.FromResult(Path.Combine(Path.GetTempPath(), "synthetic-other"));
+            }, expected,
+            selected =>
+            {
+                creations++;
+                return Task.FromResult(selected);
+            });
+
+        if (condition == "missing") await Assert.ThrowsAsync<ModelUnavailableException>(create);
+        else await Assert.ThrowsAsync<InvalidOperationException>(create);
+        Assert.Equal(condition == "missing" ? 0 : 1, cached);
+        Assert.Equal(condition == "wrong-path" ? 1 : 0, paths);
+        Assert.Equal(0, creations);
+    }
+
+    [Fact]
+    public async Task CachedNamedClientVerifiesRegistrationBeforeCreatingAndDispatching()
+    {
+        object selected = new();
+        string expected = Path.Combine(Path.GetTempPath(), "synthetic-registered");
+        CountingBackend backend = new();
+        List<string> events = [];
+        await using (StreamingChatClient client = await TrainedProof.CreateCachedNamedClientAsync(
+            "synthetic-registered",
+            name =>
+            {
+                events.Add(name);
+                return Task.FromResult<object?>(selected);
+            },
+            model =>
+            {
+                Assert.Same(selected, model);
+                events.Add("cached");
+                return Task.FromResult(true);
+            },
+            model =>
+            {
+                Assert.Same(selected, model);
+                events.Add("path");
+                return Task.FromResult(expected);
+            }, expected,
+            model =>
+            {
+                Assert.Same(selected, model);
+                events.Add("create");
+                return Task.FromResult(new StreamingChatClient(backend, TimeSpan.FromSeconds(5)));
+            }))
+        {
+            Assert.Equal(["synthetic-registered", "cached", "path", "create"], events);
+            await foreach (ChatResponseUpdate _ in client.GetStreamingResponseAsync(
+                [new ChatMessage(ChatRole.User, "synthetic")])) { }
+            await client.WhenIdleAsync();
+        }
+        Assert.Equal(1, backend.Calls);
+        Assert.True(backend.Disposed);
+    }
+
     [Fact]
     public async Task CachedPathRejectsUncachedModelsBeforeRequestingPath()
     {
