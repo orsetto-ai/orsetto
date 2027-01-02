@@ -28,6 +28,12 @@ The checker reads working copies of tracked files, including newly staged paths.
 
 For changes to the disposable desktop prototype, also run `dotnet test --configuration Release` from `prototypes/Desktop.Tests` with an SDK that supports .NET 10. Run desktop checks separately and record the platforms and accessibility tools actually exercised.
 
+The bounded structural foundation has separate
+[solution build commands](specifications/foundation-solution.md). It requires
+a stable .NET 10 SDK and does not promote the disposable harness or establish
+production support. Run its restore, Release build and tests separately from
+the prototype.
+
 ## Submit a pull request
 
 Work on a short-lived branch from `main`. Link the issue, not just the epic, and map each acceptance criterion to a result. Include the exact commands or manual steps used and note anything not exercised. Keep unrelated edits out.

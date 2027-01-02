@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <data name="WindowTitle" xml:space="preserve">
+    <value>Orsetto</value>
+  </data>
+  <data name="Heading" xml:space="preserve">
+    <value>Foundation preview</value>
+  </data>
+  <data name="LocalCapabilities" xml:space="preserve">
+    <value>This preview can’t run AI models on your device or read or write your files.</value>
+  </data>
+  <data name="CloudFallback" xml:space="preserve">
+    <value>This preview has no cloud fallback.</value>
+  </data>
+</root>
