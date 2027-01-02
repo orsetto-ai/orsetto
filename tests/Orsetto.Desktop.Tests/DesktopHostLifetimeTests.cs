@@ -283,6 +283,7 @@ public sealed class DesktopHostLifetimeTests : IDisposable
     public async Task BackgroundFaultRacingQuit_DoesNotBecomeSuccessfulStop()
     {
         var fault = Signal();
+        var background = new FaultingService(fault.Task);
         var saving = Signal();
         var release = Signal();
         var service = new FakeService
@@ -291,13 +292,14 @@ public sealed class DesktopHostLifetimeTests : IDisposable
         };
         var lifetime = Create(services =>
         {
-            services.AddHostedService(_ => new FaultingService(fault.Task));
+            services.AddHostedService(_ => background);
             services.AddSingleton<IRecoverableWork>(service);
         });
         await lifetime.StartAsync();
         var stop = lifetime.StopAsync();
         await saving.Task.WaitAsync(Generous);
         fault.SetException(new IOException(Payload));
+        await Assert.ThrowsAsync<IOException>(() => background.ExecuteTask!.WaitAsync(Generous));
         release.SetResult();
         var error = await Assert.ThrowsAsync<DesktopHostException>(() => stop);
         Assert.Equal(DesktopHostFailure.ServiceFaulted, error.Failure);

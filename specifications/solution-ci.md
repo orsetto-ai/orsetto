@@ -54,6 +54,14 @@ workflow and all matrix jobs passed. Local Windows Release build and the same
 31 tests also passed, as did the isolated Python repository checker and
 whitespace checks. The exact prior core test has no final net diff.
 
+A subsequent documentation revision exposed a nondeterministic fault fixture
+on macOS: its cancellable wait could become cancelled before the injected
+provider fault reached the service's actual execution task. The regression
+now waits for that real execution-task fault while quit is held at its
+checkpoint, then allows shutdown to continue. It still asserts failed
+shutdown; no failure is skipped, suppressed or relabeled. The corrected
+revision will require a fresh three-OS run before completion.
+
 These observations cover headless synthetic solution tests only. Native
 desktop interaction, accessibility, translated UI, ARM runners and actual
 model inference were not exercised by this workflow. No private desktop data,
