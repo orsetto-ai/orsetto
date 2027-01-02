@@ -68,10 +68,10 @@ the streaming client only after its SDK ID matches the requested ID; the client
 is disposed before the model is unloaded. Lookup, loading and creation failures
 stop the proof; there is no substitution.
 Synthetic tests exercise this boundary with an injected resolver and fake
-backend without initializing the SDK. They do not verify native catalog
-semantics, a user's cache, or desktop dispatch. The historical runs above
-predate this change; the modified native path requires a separately authorized
-confined run.
+backend without initializing the SDK. The
+[confined native run](https://github.com/orsetto-ai/orsetto/actions/runs/53308254481)
+passed this path on Linux x64 with the pinned model and an invented missing name.
+It does not establish compatibility with a user's cache or desktop dispatch.
 
 The connected preparation process will fetch exactly these public files with
 no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:

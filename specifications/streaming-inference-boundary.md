@@ -95,10 +95,10 @@ Detailed metrics and earlier failed attempts are in the
 The current trained proof routes missing and pinned names through a proof-only
 client creation boundary before loading. A null local lookup rejects the name
 without entering the loader; synthetic resolver/client tests cover that decision.
-The loader also requires an exact SDK model ID match. The historical trained
-runs did not exercise this modified boundary. It is not a desktop factory, and
-native catalog behavior, user-cache availability and the modified confined path
-remain unverified.
+The loader also requires an exact SDK model ID match. A later
+[confined native run](https://github.com/orsetto-ai/orsetto/actions/runs/53308254481)
+passed this path for the pinned model and an invented missing name on Linux x64.
+It is not a desktop factory and does not establish user-cache availability.
 
 A [later trained run](https://github.com/orsetto-ai/orsetto/actions/runs/53307057335)
 observed SDK terminal cancellation after a delivered update without holding
