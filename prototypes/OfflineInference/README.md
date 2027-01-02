@@ -1,11 +1,10 @@
 # Opt-in offline native inference proof
 
-**Synthetic native proof passed on disposable Linux x64.** The original upstream
-fixture cannot produce EOS. This draft uses an explicitly derived synthetic
-EOS15 fixture, with the ONNX graph byte-for-byte unchanged. Three earlier
-authorized runs failed during SDK initialization. The successful run used the
-tiny untrained fixture, not Qwen or a trained model. The adapter's finish-reason
-check in `c866a40` remains intact.
+**Synthetic and trained native proofs passed on disposable Linux x64.** The
+original upstream synthetic fixture cannot produce EOS. This draft uses an
+explicitly derived EOS15 fixture, with the ONNX graph byte-for-byte unchanged.
+The separate trained proof uses a pinned public Qwen conversion. Neither
+establishes desktop production isolation or cached-model compatibility.
 
 This proposed disposable proof will address part of issue #28 under epic #6,
 following the package inventory in #26. Neither mode will change the desktop
@@ -22,9 +21,8 @@ Its public candidate is
 [`techierathore/Qwen2.5-0.5B-Instruct-onnx-genai` at
 `c056eda7447d7df98eba0950ffabd1f95d7aab55`](https://huggingface.co/techierathore/Qwen2.5-0.5B-Instruct-onnx-genai/tree/c056eda7447d7df98eba0950ffabd1f95d7aab55).
 The publisher describes an Apache-2.0, INT4 CPU conversion of a trained
-Qwen2.5-0.5B-Instruct model. The source, conversion, license claim, model
-compatibility with Foundry Local 2.5.0 and actual native behavior have not been
-independently validated by this proof.
+Qwen2.5-0.5B-Instruct model. Its source, conversion and license claim have not
+been independently validated by this proof.
 
 The [authorized run](https://github.com/orsetto-ai/orsetto/actions/runs/53304166055),
 from commit `12954c63e301f4f5c25dfba36f44f22f39430eba`, returned
@@ -42,9 +40,24 @@ The [next diagnostic run](https://github.com/orsetto-ai/orsetto/actions/runs/533
 returned `{"artifact_category":1,"cleanup_failed":0,"container_category":3,"error":5,"exit_category":3,"exit_detail":2,"oom_category":1,"passed":0,"stage":34}`.
 Docker reported `OOMKilled=true` and exit 137 under the 2 GiB limit. It does not
 establish which operation exhausted memory or whether inference occurred.
-The next trained offline container will have a 4 GiB memory and memory-plus-swap
-limit; the positive control and synthetic offline container remain at 2 GiB.
-The host will inspect these limits before starting either container.
+The trained offline container's memory and memory-plus-swap limits were raised
+to 4 GiB; the positive control and synthetic offline container remain at 2 GiB.
+The host checks these limits before starting either container.
+
+The [4 GiB trained proof](https://github.com/orsetto-ai/orsetto/actions/runs/53305672603)
+passed at commit `795d0a9abf2c6de391d29640af0f7590eae365a2`:
+
+```json
+{"busy_rejected":1,"cancel_cleanup_ms":14.0888,"completion_ms":447.3438,"error":0,"first_token_ms":355.5399,"passed":1,"peak_working_set_bytes":1562210304,"second_turn":1,"stage":3,"terminal_results":1,"timeout_cleanup_ms":54.396,"unavailable_model":1,"updates":9}
+```
+
+In that one Linux x64 run the local catalog registered the pinned model and
+the adapter completed two turns. The proof checked ordered output, observed
+one SDK `Stop` final response on the first turn, rejected overlap, stopped a
+held publication through caller cancellation and a deadline, and found no
+missing model. It did not establish interruption of active native computation,
+application-level model rejection, use of a user's cache, or production
+no-egress. Metrics apply only to this fixture, prompt and runner.
 
 The connected preparation process will fetch exactly these public files with
 no proxy, cookies or authentication. Redirects are limited to one HTTPS hop:
@@ -80,8 +93,8 @@ does not establish native duplicate-terminal prevention. Model output stays
 inside the container; only allowlisted numbers leave it. The timeout probe
 holds a publication and uses an actual deadline; it does not prove that native
 computation was still running when cancellation occurred. Limits and CPU/RAM
-requirements are unverified, so resource exhaustion, missing natural `Stop` or
-incompatibility may produce a valid failure rather than a proof.
+requirements on other devices are unverified, so resource exhaustion, missing
+natural `Stop` or incompatibility may produce a valid failure rather than a proof.
 
 The manual workflow defaults to the synthetic proof. To select the trained
 proof, a future dispatcher must choose `trained` and enable both `authorized`

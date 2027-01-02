@@ -8,11 +8,12 @@ response content rather than silently ignoring them. It has not been wired into
 the app and does not provide a session/model factory. It does not initialize the
 SDK, download a model, or persist request content. Its tests exercise the adapter
 through a controllable SDK-boundary session, without native initialization.
-The separate disposable Linux proof now exercises native inference and cleanup
-with a tiny synthetic fixture; it does not establish production support.
+The separate disposable Linux proof exercises native inference and cleanup
+with a tiny synthetic fixture and a pinned trained model; it does not establish
+production support.
 The adapter treats a final `Stop` as completion and other finish reasons as a
 sanitized failure, so a length-limited response is not reported as complete.
-Synthetic tests cover this mapping; the Linux fixture proof exercised `Stop`.
+Synthetic tests cover this mapping; both Linux proofs exercised `Stop`.
 `StreamingChatClient` remains an opt-in `IChatClient` wrapper over an injected
 backend. A typed unavailable-model failure carries the name separately from its
 generic diagnostic message. Callers must not log an untrusted name.
@@ -82,13 +83,22 @@ busy rejection and unavailable-model handling. This is not a trained
 cached-model test or proof of a production no-egress boundary. See the
 [proof record](../prototypes/OfflineInference/README.md#authorized-run-results).
 
+A subsequent [trained-model proof](https://github.com/orsetto-ai/orsetto/actions/runs/53305672603)
+passed in the confined Linux x64 container after raising its memory limit to
+4 GiB. It registered a pinned public model with the local catalog, measured
+two turns, and exercised cancellation and a deadline while holding publication.
+This does not prove a user's cached model will load, that native computation
+was interrupted, or that the desktop has a production no-egress boundary.
+Detailed metrics and earlier failed attempts are in the
+[trained proof record](../prototypes/OfflineInference/README.md#separate-trained-model-candidate).
+
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
 It demonstrates partial text, cancellation, timeout, unavailability and failure;
 its output is not model inference. It will keep the send action unavailable while
 the synthetic backend is still cleaning up after a stopped request.
 
 The 2.5.0 SDK can send a minimal ProcessInfo event even with nonessential telemetry
-disabled. The isolated synthetic container does not establish production desktop
+disabled. The isolated containers do not establish production desktop
 no-egress, so the native SDK must not be wired into the app on that evidence.
 An upstream CI-specific early return for
 1DS uploads does not exclude other network paths. Neither `CI` nor
