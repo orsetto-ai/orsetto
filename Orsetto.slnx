@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Orsetto.Core/Orsetto.Core.csproj" />
+    <Project Path="src/Orsetto.Desktop/Orsetto.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Orsetto.Core.Tests/Orsetto.Core.Tests.csproj" />
+  </Folder>
+</Solution>

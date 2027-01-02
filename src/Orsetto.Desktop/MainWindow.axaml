@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:desktop="using:Orsetto.Desktop"
+        x:Class="Orsetto.Desktop.MainWindow"
+        x:DataType="desktop:MainWindowViewModel"
+        x:CompileBindings="True"
+        Title="{Binding WindowTitle}"
+        AutomationProperties.Name="{Binding WindowTitle}"
+        Width="520" Height="260"
+        MinWidth="240" MinHeight="140">
+  <ScrollViewer x:Name="Preview"
+                Focusable="True"
+                AutomationProperties.Name="{Binding Heading}"
+                HorizontalScrollBarVisibility="Disabled"
+                VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="28" Spacing="16" VerticalAlignment="Center">
+      <TextBlock Text="{Binding Heading}" TextWrapping="Wrap"
+                 FontSize="24" FontWeight="SemiBold" />
+      <TextBlock Text="{Binding LocalCapabilities}" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding CloudFallback}" TextWrapping="Wrap" />
+    </StackPanel>
+  </ScrollViewer>
+</Window>

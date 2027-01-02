@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.0] - 2027-01-02
+
+This planning pre-release adds a structural foundation, not a production application or a promoted disposable harness.
+
+### Added
+
+- **Small .NET 10 solution** - Keep dependency-free draft-review contracts separate from the Avalonia entry and core tests. Starting or replacing a review remains pending; an in-memory decision is not a file permission or write authorization.
+- **Read-only foundation window** - Launch a native preview that clearly marks model and file integration unavailable, with no cloud fallback. No production file or model operation is enabled.
+- **Reproducible SDK and build policy** - Select a stable .NET 10 SDK, optionally from an ignored local installation, and document separate solution restore, Release build and test commands.
+
 ## [0.9.1] - 2027-01-02
 
 This planning pre-release records a graduation decision, not a production release or support expansion.
