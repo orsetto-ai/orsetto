@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.MemoryMappedFiles;
 using Microsoft.Data.Sqlite;
 using Xunit;
 
@@ -374,6 +375,125 @@ public sealed class JournalTests : IDisposable
     private DraftViewModel ReviewModel() => new(_ => throw new InvalidOperationException(),
         _ => Task.FromResult(Path.GetDirectoryName(Destination)), new DraftJournal(directory));
 
+    private async Task<DraftRun> CrashBeforeSavedStatusAsync(string checkpoint)
+    {
+        var pending = await CreatePendingAsync();
+        using var child = StartWriter(pending.Id, checkpoint);
+        try
+        {
+            await AwaitCheckpointAsync(child, checkpoint, 1);
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        Assert.Empty(await child.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        return Assert.IsType<DraftRun>(await new DraftJournal(directory).RecoverAsync(default));
+    }
+
+    [NtfsTheory]
+    [InlineData("Receipt", true)]
+    [InlineData("Saved", false)]
+    public async Task RecoverAsync_CrashBeforeSavedStatus_DistinguishesEarlierReceiptFromCurrentMatch(
+        string checkpoint, bool hasReceipt)
+    {
+        var recovered = await CrashBeforeSavedStatusAsync(checkpoint);
+
+        await AssertRecoveredReviewAsync(recovered, hasReceipt, "matched at comparison time");
+
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(Proposal), File.ReadAllBytes(Destination));
+        Assert.Equal(new[] { Destination }, Directory.GetFileSystemEntries(Path.Combine(directory, "selected")));
+    }
+
+    [NtfsTheory]
+    [InlineData("Receipt", true)]
+    [InlineData("Saved", false)]
+    public async Task RecoverAsync_ReplacedReport_PreservesEarlierReceiptWithoutVerifyingReplacement(
+        string checkpoint, bool hasReceipt)
+    {
+        var recovered = await CrashBeforeSavedStatusAsync(checkpoint);
+        File.Move(Destination, Destination + ".old");
+        File.WriteAllText(Destination, Proposal);
+
+        await AssertRecoveredReviewAsync(recovered, hasReceipt, "did not match");
+
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(Proposal), File.ReadAllBytes(Destination));
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(Proposal), File.ReadAllBytes(Destination + ".old"));
+        Assert.Equal(2, Directory.GetFileSystemEntries(Path.Combine(directory, "selected")).Length);
+    }
+
+    [NtfsTheory]
+    [InlineData("Receipt", true)]
+    [InlineData("Saved", false)]
+    public async Task RecoverAsync_ChangedReport_PreservesEarlierReceiptWithoutVerifyingChangedContents(
+        string checkpoint, bool hasReceipt)
+    {
+        var recovered = await CrashBeforeSavedStatusAsync(checkpoint);
+        File.WriteAllText(Destination, "changed");
+
+        await AssertRecoveredReviewAsync(recovered, hasReceipt, "did not match");
+
+        Assert.Equal("changed", File.ReadAllText(Destination));
+        Assert.Equal(new[] { Destination }, Directory.GetFileSystemEntries(Path.Combine(directory, "selected")));
+    }
+
+    [NtfsTheory]
+    [InlineData("Receipt", true)]
+    [InlineData("Saved", false)]
+    public async Task RecoverAsync_UnavailableReport_PreservesEarlierReceiptWithoutClaimingCurrentVerification(
+        string checkpoint, bool hasReceipt)
+    {
+        var recovered = await CrashBeforeSavedStatusAsync(checkpoint);
+
+        using (File.Open(Destination, FileMode.Open, FileAccess.Read, FileShare.None))
+            await AssertRecoveredReviewAsync(recovered, hasReceipt, "unavailable");
+
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(Proposal), File.ReadAllBytes(Destination));
+        Assert.Equal(new[] { Destination }, Directory.GetFileSystemEntries(Path.Combine(directory, "selected")));
+    }
+
+    private async Task AssertRecoveredReviewAsync(
+        DraftRun recovered, bool hasReceipt, string comparisonMessage)
+    {
+        Assert.Equal(hasReceipt ? RunEvent.Verified : RunEvent.WriteIntent, recovered.Last);
+        for (int reopen = 0; reopen < 2; reopen++)
+        {
+            var recorder = new RecordingWriter();
+            using var model = new DraftViewModel(_ => throw new InvalidOperationException(),
+                _ => Task.FromResult(Path.GetDirectoryName(Destination)), new DraftJournal(directory), recorder);
+            await model.RecoverAsync();
+            Assert.Equal(DraftState.ReviewWrite, model.State);
+            Assert.Equal(Proposal, model.Draft);
+            AssertReceiptStatus(model, hasReceipt);
+            Assert.Contains("current report is unverified", model.Status);
+            var canConfigure = model.CanConfigure;
+            var canAcknowledge = model.CanAcknowledge;
+
+            await model.VerifyCommand.ExecuteAsync(null);
+            Assert.Contains(comparisonMessage, model.Status);
+            AssertReceiptStatus(model, hasReceipt);
+            Assert.Equal(DraftState.ReviewWrite, model.State);
+            Assert.Equal(canConfigure, model.CanConfigure);
+            Assert.Equal(hasReceipt, model.CanConfigure);
+            Assert.Equal(canAcknowledge, model.CanAcknowledge);
+            Assert.Equal(!hasReceipt, model.CanAcknowledge);
+            Assert.False(model.ApproveCommand.CanExecute(null));
+            await model.ApproveCommand.ExecuteAsync(null);
+            Assert.Equal(0, recorder.Count);
+            Assert.Equal(recovered.Events, (await new DraftJournal(directory).RecoverAsync(default))?.Events);
+        }
+    }
+
+    private static void AssertReceiptStatus(DraftViewModel model, bool hasReceipt)
+    {
+        Assert.Equal(hasReceipt, model.Status.Contains("journal records earlier verification", StringComparison.Ordinal));
+        Assert.Equal(hasReceipt, model.Status.Contains("does not prove continuity", StringComparison.Ordinal));
+        Assert.Equal(hasReceipt, model.Status.Contains("current report is unverified and still requires review", StringComparison.Ordinal));
+        Assert.DoesNotContain("Saved.", model.Status);
+        Assert.Contains("No write will be retried.", model.Status);
+    }
+
     [NtfsFact]
     public async Task ComparisonDistinguishesMatchMismatchAndUnavailableWithoutResolving()
     {
@@ -615,6 +735,223 @@ public sealed class JournalTests : IDisposable
         Assert.Equal(Proposal, File.ReadAllText(Destination));
     }
 
+    [NtfsTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExplicitExistingReportAcceptanceRecordsOnlyCurrentState(bool recreate)
+    {
+        var intent = await InterruptAsync(WritePoint.Saved);
+        if (recreate)
+        {
+            File.Delete(Destination);
+            File.WriteAllText(Destination, Proposal);
+        }
+        var expected = File.ReadAllBytes(Destination);
+        var lastWrite = File.GetLastWriteTimeUtc(Destination);
+        var journal = new DraftJournal(directory);
+        var grant = ReportGrant.ForFolder(Path.Combine(directory, "selected"), default);
+        using var review = await journal.PrepareExistingReportAsync(intent, grant, default);
+        Assert.Equal(RunEvent.WriteIntent, (await journal.RecoverAsync(default))?.Last);
+        Assert.Throws<IOException>(() => File.Move(Destination, Destination + ".old"));
+        Assert.Throws<IOException>(() => File.WriteAllText(Destination, "changed"));
+        var accepted = await journal.AcceptExistingReportAsync(intent, review, default, () =>
+        {
+            Assert.Throws<IOException>(() => File.Move(Destination, Destination + ".old"));
+            Assert.Throws<IOException>(() => File.WriteAllText(Destination, "changed"));
+        });
+        Assert.Equal(RunEvent.ReconciledExisting, accepted.Last);
+        Assert.Equal(expected, File.ReadAllBytes(Destination));
+        Assert.Equal(lastWrite, File.GetLastWriteTimeUtc(Destination));
+        Assert.Equal(new[] { Destination }, Directory.GetFileSystemEntries(Path.Combine(directory, "selected")));
+        var recovered = Assert.IsType<DraftRun>(await journal.RecoverAsync(default));
+        Assert.Equal(new[]
+        {
+            RunEvent.Drafting, RunEvent.Pending, RunEvent.WriteIntent, RunEvent.ReconciledExisting
+        }, recovered.Events);
+        await Assert.ThrowsAsync<InvalidTransitionException>(() => journal.BeginAsync(Destination, default));
+        var closed = await journal.AcknowledgeUnresolvedAsync(recovered, default);
+        Assert.Equal(RunEvent.ClosedUnresolved, closed.Last);
+        Assert.Equal(closed.Events, (await journal.RecoverAsync(default))?.Events);
+        Assert.Equal(expected, File.ReadAllBytes(Destination));
+    }
+
+    [NtfsTheory]
+    [InlineData("missing")]
+    [InlineData("changed")]
+    [InlineData("locked")]
+    [InlineData("file-grant")]
+    public async Task PreparingExistingReportRejectsUnverifiedCandidate(string failure)
+    {
+        var intent = await InterruptAsync(WritePoint.Saved);
+        var folder = Path.Combine(directory, "selected");
+        if (failure == "missing") File.Delete(Destination);
+        if (failure == "changed") File.WriteAllText(Destination, "changed");
+        if (failure == "file-grant") File.WriteAllText(Path.Combine(folder, "meeting-one.md"), "fixture");
+        using var locked = failure == "locked"
+            ? new FileStream(Destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
+        using var grant = failure == "file-grant"
+            ? ReportGrant.ForFile(Path.Combine(folder, "meeting-one.md"), default)
+            : ReportGrant.ForFolder(folder, default);
+        var journal = new DraftJournal(directory);
+        await Assert.ThrowsAsync<NoteException>(() => journal.PrepareExistingReportAsync(intent, grant, default));
+        Assert.Equal(RunEvent.WriteIntent, (await journal.RecoverAsync(default))?.Last);
+        await Assert.ThrowsAsync<InvalidTransitionException>(() => journal.BeginAsync(Destination, default));
+        if (failure == "changed") Assert.Equal("changed", File.ReadAllText(Destination));
+    }
+
+    [NtfsFact]
+    public async Task PreparingExistingReportRejectsDifferentDestination()
+    {
+        var intent = await InterruptAsync(WritePoint.Saved);
+        var folder = Path.Combine(directory, "other");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "weekly-report.md"), Proposal);
+        using var grant = ReportGrant.ForFolder(folder, default);
+        var journal = new DraftJournal(directory);
+        await Assert.ThrowsAsync<InvalidTransitionException>(() =>
+            journal.PrepareExistingReportAsync(intent, grant, default));
+        Assert.Equal(RunEvent.WriteIntent, (await journal.RecoverAsync(default))?.Last);
+        Assert.Equal(Proposal, File.ReadAllText(Destination));
+    }
+
+    [NtfsFact]
+    public async Task PreparingExistingReportRejectsExistingWritableMapping()
+    {
+        var intent = await InterruptAsync(WritePoint.Saved);
+        using var mapping = MemoryMappedFile.CreateFromFile(Destination, FileMode.Open, null, 0,
+            MemoryMappedFileAccess.ReadWrite);
+        using var view = mapping.CreateViewAccessor();
+        mapping.Dispose();
+        using var grant = ReportGrant.ForFolder(Path.Combine(directory, "selected"), default);
+        var journal = new DraftJournal(directory);
+        await Assert.ThrowsAsync<NoteException>(() => journal.PrepareExistingReportAsync(intent, grant, default));
+        Assert.Equal(RunEvent.WriteIntent, (await journal.RecoverAsync(default))?.Last);
+    }
+
+    [NtfsFact]
+    public async Task ExistingReportDecisionCannotOutliveAnUnresolvedAcknowledgment()
+    {
+        var intent = await InterruptAsync(WritePoint.Saved);
+        var journal = new DraftJournal(directory);
+        var grant = ReportGrant.ForFolder(Path.Combine(directory, "selected"), default);
+        using var review = await journal.PrepareExistingReportAsync(intent, grant, default);
+        var closed = await journal.AcknowledgeUnresolvedAsync(intent, default);
+        await Assert.ThrowsAsync<InvalidTransitionException>(() =>
+            journal.AcceptExistingReportAsync(intent, review, default));
+        Assert.Equal(closed.Events, (await journal.RecoverAsync(default))?.Events);
+        Assert.Equal(Proposal, File.ReadAllText(Destination));
+    }
+
+    [NtfsFact]
+    public async Task ExistingReportReviewRequiresFreshExplicitAcceptance()
+    {
+        await InterruptAsync(WritePoint.Saved);
+        var recorder = new RecordingWriter();
+        using var model = new DraftViewModel(_ => throw new InvalidOperationException(),
+            _ => Task.FromResult(Path.GetDirectoryName(Destination)), new DraftJournal(directory), recorder);
+        await model.RecoverAsync();
+        Assert.False(model.AcceptExistingReportCommand.CanExecute(null));
+        Assert.Equal(RunEvent.WriteIntent, (await new DraftJournal(directory).RecoverAsync(default))?.Last);
+
+        await model.PrepareExistingReportCommand.ExecuteAsync(null);
+        Assert.Equal(DraftState.ReviewingExisting, model.State);
+        Assert.Contains("does not prove who created the file", model.Status);
+        Assert.Contains("original write remains uncertain", model.Status);
+        Assert.Contains(Destination, model.RunDetails);
+        Assert.Equal(Proposal, model.Draft);
+        Assert.Equal(RunEvent.WriteIntent, (await new DraftJournal(directory).RecoverAsync(default))?.Last);
+        Assert.True(model.AcceptExistingReportCommand.CanExecute(null));
+        await model.AcceptExistingReportCommand.ExecuteAsync(null);
+        Assert.Equal(DraftState.ReviewWrite, model.State);
+        Assert.Contains("original write remains uncertain", model.Status);
+        Assert.True(model.CanAcknowledge);
+        Assert.False(model.CanConfigure);
+        Assert.Equal(0, recorder.Count);
+        Assert.Equal(Proposal, File.ReadAllText(Destination));
+
+        using var reopened = ReviewModel();
+        await reopened.RecoverAsync();
+        Assert.Equal(DraftState.ReviewWrite, reopened.State);
+        Assert.Contains("does not prove who created", reopened.Status);
+        Assert.True(reopened.CanAcknowledge);
+        Assert.False(reopened.CanConfigure);
+        Assert.False(reopened.AcceptExistingReportCommand.CanExecute(null));
+    }
+
+    [NtfsFact]
+    public async Task CancellingExistingReportReviewReleasesLockWithoutAcceptance()
+    {
+        await InterruptAsync(WritePoint.Saved);
+        var recorder = new RecordingWriter();
+        using var model = new DraftViewModel(_ => throw new InvalidOperationException(),
+            _ => Task.FromResult(Path.GetDirectoryName(Destination)), new DraftJournal(directory), recorder);
+        await model.RecoverAsync();
+        await model.PrepareExistingReportCommand.ExecuteAsync(null);
+        Assert.Equal(DraftState.ReviewingExisting, model.State);
+        model.CancelExistingReportCommand.Execute(null);
+        Assert.Equal(DraftState.ReviewWrite, model.State);
+        Assert.False(model.AcceptExistingReportCommand.CanExecute(null));
+        Assert.Equal(RunEvent.WriteIntent, (await new DraftJournal(directory).RecoverAsync(default))?.Last);
+        Assert.Equal(Proposal, File.ReadAllText(Destination));
+        Assert.Equal(0, recorder.Count);
+    }
+
+    [NtfsTheory]
+    [InlineData("missing")]
+    [InlineData("changed")]
+    [InlineData("locked")]
+    [InlineData("cancelled")]
+    public async Task FailedExistingReportReviewNeverOffersAcceptance(string failure)
+    {
+        await InterruptAsync(WritePoint.Saved);
+        if (failure == "missing") File.Delete(Destination);
+        if (failure == "changed") File.WriteAllText(Destination, "changed");
+        using var locked = failure == "locked"
+            ? new FileStream(Destination, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
+        var recorder = new RecordingWriter();
+        using var model = new DraftViewModel(_ => throw new InvalidOperationException(),
+            _ => Task.FromResult(failure == "cancelled" ? null : Path.GetDirectoryName(Destination)),
+            new DraftJournal(directory), recorder);
+        await model.RecoverAsync();
+        await model.PrepareExistingReportCommand.ExecuteAsync(null);
+        Assert.Equal(DraftState.ReviewWrite, model.State);
+        Assert.False(model.AcceptExistingReportCommand.CanExecute(null));
+        Assert.Equal(RunEvent.WriteIntent, (await new DraftJournal(directory).RecoverAsync(default))?.Last);
+        Assert.Equal(0, recorder.Count);
+        if (failure == "changed") Assert.Equal("changed", File.ReadAllText(Destination));
+    }
+
+    [NtfsTheory]
+    [InlineData("ReconcileBefore", false)]
+    [InlineData("ReconcileAfter", true)]
+    public async Task ForcedExitDuringExistingAcceptanceDoesNotWriteReport(string checkpoint, bool accepted)
+    {
+        var intent = await InterruptAsync(WritePoint.Saved);
+        var bytes = File.ReadAllBytes(Destination);
+        var lastWrite = File.GetLastWriteTimeUtc(Destination);
+        using var child = StartWriter(intent.Id, checkpoint);
+        try
+        {
+            await AwaitCheckpointAsync(child, checkpoint, 0);
+        }
+        finally
+        {
+            if (!child.HasExited) child.Kill();
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        Assert.Empty(await child.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        var journal = new DraftJournal(directory);
+        for (int i = 0; i < 2; i++)
+        {
+            var recovered = Assert.IsType<DraftRun>(await journal.RecoverAsync(default));
+            Assert.Equal(accepted ? RunEvent.ReconciledExisting : RunEvent.WriteIntent, recovered.Last);
+            Assert.Contains(RunEvent.WriteIntent, recovered.Events);
+            await Assert.ThrowsAsync<InvalidTransitionException>(() => journal.BeginAsync(Destination, default));
+            Assert.Equal(bytes, File.ReadAllBytes(Destination));
+            Assert.Equal(lastWrite, File.GetLastWriteTimeUtc(Destination));
+        }
+    }
+
     [Fact]
     public void ReadFullyContinuesAfterShortReadsAtTheCorrectOffset()
     {
@@ -727,6 +1064,17 @@ public sealed class JournalTests : IDisposable
                 if (point == WritePoint.Created) Console.WriteLine(point);
                 if (point.ToString() == checkpoint) Pause();
             }), default);
+            return;
+        }
+        if (checkpoint is "ReconcileBefore" or "ReconcileAfter")
+        {
+            var run = await journal.RecoverAsync(default);
+            if (run is null || run.Id != Guid.Parse(id) || run.Draft != Proposal) return;
+            using var grant = ReportGrant.ForFolder(Path.Combine(directory, "selected"), default);
+            using var review = await journal.PrepareExistingReportAsync(run, grant, default);
+            await journal.AcceptExistingReportAsync(run, review, default,
+                checkpoint == "ReconcileBefore" ? Pause : null);
+            if (checkpoint == "ReconcileAfter") Pause();
             return;
         }
         if (checkpoint is not ("before" or "after")) return;

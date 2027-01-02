@@ -23,9 +23,21 @@
       <TextBlock Text="{Binding PreviewLabel}" FontWeight="SemiBold" TextWrapping="Wrap"/>
       <TextBox Text="{Binding Draft, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
                TextWrapping="Wrap" MinHeight="150" AutomationProperties.Name="{Binding PreviewLabel}"/>
+      <Button IsVisible="{Binding CanCancelExisting}" Command="{Binding CancelExistingReportCommand}"
+              AutomationProperties.Name="{Binding CancelExistingLabel}">
+        <TextBlock Text="{Binding CancelExistingLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <Button IsVisible="{Binding ShowExistingDecision}" Command="{Binding AcceptExistingReportCommand}"
+              AutomationProperties.Name="{Binding AcceptExistingLabel}" AutomationProperties.HelpText="{Binding Status}">
+        <TextBlock Text="{Binding AcceptExistingLabel}" TextWrapping="Wrap"/>
+      </Button>
       <Button IsVisible="{Binding ShowVerify}" Command="{Binding VerifyCommand}"
               AutomationProperties.Name="{Binding VerifyLabel}">
         <TextBlock Text="{Binding VerifyLabel}" TextWrapping="Wrap"/>
+      </Button>
+      <Button IsVisible="{Binding CanPrepareExisting}" Command="{Binding PrepareExistingReportCommand}"
+              AutomationProperties.Name="{Binding PrepareExistingLabel}">
+        <TextBlock Text="{Binding PrepareExistingLabel}" TextWrapping="Wrap"/>
       </Button>
       <StackPanel IsVisible="{Binding CanAcknowledge}" Spacing="8">
         <TextBlock Text="{Binding UnresolvedWarning}" TextWrapping="Wrap"/>

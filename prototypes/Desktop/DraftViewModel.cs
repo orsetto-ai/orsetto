@@ -11,10 +11,11 @@ public enum DraftState
     Empty, Checking, Invalid, Ready, Waiting, Stopped, Failed, Pending, Interrupted,
     JournalDenied, JournalFailed, InvalidTransition, Recovering,
     Denied, Missing, Unreadable, EmptyNote, TooLarge, Moved, Unsupported,
-    Deciding, Declined, SimulationEnded, ReviewWrite, Verified, Acknowledging, ClosedUnresolved
+    Deciding, Declined, SimulationEnded, ReviewWrite, Verified, Acknowledging, ClosedUnresolved,
+    PreparingExisting, ReviewingExisting, AcceptingExisting
 }
 
-internal enum ReportComparison { NotChecked, Match, Mismatch, Unavailable }
+internal enum ReportComparison { NotChecked, Match, Mismatch, Unavailable, Cancelled, Denied, Unsupported }
 
 public sealed class DraftViewModel : ObservableObject, IDisposable
 {
@@ -24,7 +25,8 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     private readonly RecordingWriter recorder;
     private Proposal? preview;
     private int deciding;
-    private bool disposed;
+    private volatile bool disposed;
+    private ExistingReportReview? existingReview;
     private string? destination;
     private ReportGrant? grant;
     private DraftRun? run;
@@ -42,6 +44,10 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         ApproveCommand = new AsyncRelayCommand(() => DecideAsync(true), () => CanApprove);
         DenyCommand = new AsyncRelayCommand(() => DecideAsync(false), () => CanDeny);
         VerifyCommand = new AsyncRelayCommand(() => VerifyAsync(pickFolder), () => !disposed && ShowVerify);
+        PrepareExistingReportCommand = new AsyncRelayCommand(() => ReviewExistingAsync(pickFolder, accept: false), () => CanPrepareExisting);
+        AcceptExistingReportCommand = new AsyncRelayCommand(() => ReviewExistingAsync(pickFolder, accept: true),
+            () => ShowExistingDecision && existingReview is not null);
+        CancelExistingReportCommand = new RelayCommand(() => { if (CanCancelExisting) Stop(); }, () => CanCancelExisting);
         AcknowledgeUnresolvedCommand = new AsyncRelayCommand(AcknowledgeUnresolvedAsync, () => CanAcknowledge);
         this.createClient = createClient;
         SelectCommand = new AsyncRelayCommand(() => SelectAsync(pickFolder), () => CanConfigure);
@@ -57,15 +63,25 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
     /// <summary>Obtain a fresh selection for read-only reconciliation.</summary>
     public AsyncRelayCommand VerifyCommand { get; }
     public string VerifyLabel => this["Verify"];
-    public bool ShowVerify => State == DraftState.ReviewWrite;
+    public bool ShowVerify => State is (DraftState.ReviewWrite or DraftState.ReviewingExisting) &&
+        run?.Last is (RunEvent.WriteIntent or RunEvent.Verified);
+    public AsyncRelayCommand PrepareExistingReportCommand { get; }
+    public AsyncRelayCommand AcceptExistingReportCommand { get; }
+    public RelayCommand CancelExistingReportCommand { get; }
+    public string PrepareExistingLabel => this["PrepareExisting"];
+    public string AcceptExistingLabel => this["AcceptExisting"];
+    public string CancelExistingLabel => this["CancelExisting"];
+    public bool CanPrepareExisting => !disposed && ShowVerify && run?.Last == RunEvent.WriteIntent;
+    public bool ShowExistingDecision => !disposed && State == DraftState.ReviewingExisting;
+    public bool CanCancelExisting => !disposed && State is DraftState.PreparingExisting or DraftState.ReviewingExisting;
     /// <summary>Close the uncertain attempt without verifying or changing the report.</summary>
     public AsyncRelayCommand AcknowledgeUnresolvedCommand { get; }
     /// <summary>Explicit acknowledgment for the displayed run only.</summary>
     public string AcknowledgeUnresolvedLabel => this["AcknowledgeUnresolved"];
-    /// <summary>Explains the consequence of closing review without a receipt.</summary>
+    /// <summary>Explains the consequence of leaving the original write unresolved.</summary>
     public string UnresolvedWarning => this["UnresolvedWarning"];
-    /// <summary>Only an open intent can be closed without verification.</summary>
-    public bool CanAcknowledge => !disposed && ShowVerify && run?.Last == RunEvent.WriteIntent;
+    private bool Unresolved => run?.Last is RunEvent.WriteIntent or RunEvent.ReconciledExisting;
+    public bool CanAcknowledge => !disposed && State == DraftState.ReviewWrite && Unresolved;
     /// <summary>Decline the pending request without accessing its destination.</summary>
     public AsyncRelayCommand DenyCommand { get; }
     public string ApproveLabel => this["Approve"];
@@ -86,14 +102,26 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         DraftState.Pending when preview is null => "RecoveredPending",
         DraftState.Pending when preview?.Target == TargetState.Exists => "TargetExists",
         DraftState.Pending when preview?.Target == TargetState.Unverified => "Unverified",
+        DraftState.ReviewWrite when run?.Last == RunEvent.ReconciledExisting => "ReconciledExisting",
+        DraftState.ReviewWrite when run?.Last == RunEvent.Verified => comparison switch
+        {
+            ReportComparison.Match => "ReceiptComparisonMatch",
+            ReportComparison.Mismatch => "ReceiptComparisonMismatch",
+            ReportComparison.Unavailable => "ReceiptComparisonUnavailable",
+            _ => "RecoveredReceipt"
+        },
         DraftState.ReviewWrite when comparison == ReportComparison.Match => "ComparisonMatch",
         DraftState.ReviewWrite when comparison == ReportComparison.Mismatch => "ComparisonMismatch",
         DraftState.ReviewWrite when comparison == ReportComparison.Unavailable => "ComparisonUnavailable",
+        DraftState.ReviewWrite when comparison == ReportComparison.Cancelled => "ExistingCancelled",
+        DraftState.ReviewWrite when comparison == ReportComparison.Denied => "ExistingDenied",
+        DraftState.ReviewWrite when comparison == ReportComparison.Unsupported => "ExistingUnsupported",
         _ => State.ToString()
     }];
-    public string RunDetails => run is null ? "" : string.Format(this["RunDetails"], run.Id, run.Destination,
+    public string RunDetails => run is null ? "" : string.Format(
+        this[Unresolved || run.Last == RunEvent.ClosedUnresolved ? "ExistingDetails" : "RunDetails"], run.Id, run.Destination,
         Proposal.FixtureAgent, Path.GetDirectoryName(run.Destination));
-    public bool CanConfigure => !disposed && run?.Last != RunEvent.WriteIntent &&
+    public bool CanConfigure => !disposed && !Unresolved &&
         State is not (DraftState.Waiting or DraftState.Checking
         or DraftState.Recovering or DraftState.Deciding or DraftState.Acknowledging);
     public string ActionLabel => this[State switch
@@ -115,7 +143,13 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ActionLabel));
             OnPropertyChanged(nameof(ShowDecision));
             OnPropertyChanged(nameof(ShowVerify));
+            OnPropertyChanged(nameof(CanPrepareExisting));
+            OnPropertyChanged(nameof(ShowExistingDecision));
+            OnPropertyChanged(nameof(CanCancelExisting));
             OnPropertyChanged(nameof(CanAcknowledge));
+            PrepareExistingReportCommand.NotifyCanExecuteChanged();
+            AcceptExistingReportCommand.NotifyCanExecuteChanged();
+            CancelExistingReportCommand.NotifyCanExecuteChanged();
             VerifyCommand.NotifyCanExecuteChanged();
             AcknowledgeUnresolvedCommand.NotifyCanExecuteChanged();
             ApproveCommand.NotifyCanExecuteChanged();
@@ -141,7 +175,7 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
                 RunEvent.Pending => DraftState.Pending,
                 RunEvent.Declined => DraftState.Declined,
                 RunEvent.SimulationEnded => DraftState.SimulationEnded,
-                RunEvent.WriteIntent or RunEvent.Verified => DraftState.ReviewWrite,
+                RunEvent.WriteIntent or RunEvent.Verified or RunEvent.ReconciledExisting => DraftState.ReviewWrite,
                 RunEvent.ClosedUnresolved => DraftState.ClosedUnresolved,
                 RunEvent.Stopped => DraftState.Stopped,
                 RunEvent.Failed => DraftState.Failed,
@@ -164,9 +198,10 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
 
     private async Task VerifyAsync(Func<string, Task<string?>> pickFolder)
     {
-        if (!ShowVerify || disposed || pending is not null || run is not { } current) return;
+        if (!ShowVerify || disposed || run is not { } current) return;
         using var source = new CancellationTokenSource();
-        pending = source;
+        if (Interlocked.CompareExchange(ref pending, source, null) is not null) return;
+        ReleaseExisting();
         comparison = ReportComparison.NotChecked;
         State = DraftState.Checking;
         try
@@ -192,6 +227,95 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         {
             pending = null;
             State = DraftState.ReviewWrite;
+        }
+    }
+
+    private void ReleaseExisting() => Interlocked.Exchange(ref existingReview, null)?.Dispose();
+
+    // Acquire and clean up on the worker even if the window closes before the UI resumes.
+    private async Task PrepareExistingAsync(DraftRun current, string folder, CancellationToken token)
+    {
+        ReportGrant? selection = ReportGrant.ForFolder(folder, token);
+        try
+        {
+            var review = await journal.PrepareExistingReportAsync(current, selection, token).ConfigureAwait(false);
+            selection = null; // The review now owns the grant.
+            Interlocked.Exchange(ref existingReview, review)?.Dispose();
+            if (token.IsCancellationRequested || disposed) ReleaseExisting();
+        }
+        finally
+        {
+            selection?.Dispose();
+        }
+    }
+
+    private async Task<DraftRun> AcceptExistingAsync(DraftRun current, CancellationToken token)
+    {
+        // Transfer ownership once. Stop may cancel but must not unlock during the transaction.
+        using var review = Interlocked.Exchange(ref existingReview, null) ?? throw new InvalidTransitionException();
+        token.ThrowIfCancellationRequested();
+        return await journal.AcceptExistingReportAsync(current, review, token).ConfigureAwait(false);
+    }
+
+    private async Task ReviewExistingAsync(Func<string, Task<string?>> pickFolder, bool accept)
+    {
+        if (accept ? !ShowExistingDecision : !CanPrepareExisting) return;
+        if (run is not { Last: RunEvent.WriteIntent } current) return;
+        using var source = new CancellationTokenSource();
+        if (Interlocked.CompareExchange(ref pending, source, null) is not null) return;
+        var result = DraftState.ReviewWrite;
+        comparison = ReportComparison.NotChecked;
+        try
+        {
+            if (disposed || current != run || current.Draft != Draft) throw new InvalidTransitionException();
+            if (accept)
+            {
+                State = DraftState.AcceptingExisting;
+                var updated = await AcceptExistingAsync(current, source.Token);
+                if (updated.Last != RunEvent.ReconciledExisting || updated.Id != current.Id ||
+                    updated.Destination != current.Destination || updated.Draft != current.Draft)
+                    throw new InvalidTransitionException();
+                run = updated;
+            }
+            else
+            {
+                ReleaseExisting();
+                State = DraftState.PreparingExisting;
+                source.Token.ThrowIfCancellationRequested();
+                var folder = await pickFolder(PrepareExistingLabel);
+                if (folder is null) throw new OperationCanceledException();
+                await Task.Run(() => PrepareExistingAsync(current, folder, source.Token), source.Token);
+                source.Token.ThrowIfCancellationRequested();
+                if (existingReview is not null && !disposed) result = DraftState.ReviewingExisting;
+            }
+        }
+        catch (OperationCanceledException) { comparison = ReportComparison.Cancelled; }
+        catch (NoteException ex)
+        {
+            comparison = ex.Failure switch
+            {
+                ReadFailure.Invalid or ReadFailure.Moved or ReadFailure.Missing => ReportComparison.Mismatch,
+                ReadFailure.Denied => ReportComparison.Denied,
+                ReadFailure.Unsupported => ReportComparison.Unsupported,
+                _ => ReportComparison.Unavailable
+            };
+        }
+        catch (UnauthorizedAccessException) { comparison = ReportComparison.Denied; }
+        catch (NotSupportedException) { comparison = ReportComparison.Unsupported; }
+        catch (Exception ex) when (ex is IOException or InvalidTransitionException or JournalException
+            or ArgumentException or InvalidOperationException)
+        {
+            comparison = ReportComparison.Unavailable;
+        }
+        finally
+        {
+            if (result != DraftState.ReviewingExisting || disposed || source.IsCancellationRequested)
+            {
+                ReleaseExisting();
+                result = DraftState.ReviewWrite;
+            }
+            pending = null;
+            if (!disposed) State = result;
         }
     }
 
@@ -316,7 +440,16 @@ public sealed class DraftViewModel : ObservableObject, IDisposable
         return Task.CompletedTask;
     }
 
-    public void Stop() => pending?.Cancel();
+    public void Stop()
+    {
+        pending?.Cancel();
+        ReleaseExisting();
+        if (!disposed && State == DraftState.ReviewingExisting)
+        {
+            comparison = ReportComparison.Cancelled;
+            State = DraftState.ReviewWrite;
+        }
+    }
 
     private static DraftState ReadError(NoteException error) => error.Failure switch
     {

@@ -4,7 +4,11 @@ using System.Text;
 
 namespace Desktop;
 
-internal enum RunEvent { Drafting, Stopped, Failed, Pending, Declined, SimulationEnded, WriteIntent, Verified, ClosedUnresolved }
+internal enum RunEvent
+{
+    Drafting, Stopped, Failed, Pending, Declined, SimulationEnded, WriteIntent,
+    Verified, ReconciledExisting, ClosedUnresolved
+}
 
 internal sealed record DraftRun(Guid Id, string Destination, IReadOnlyList<RunEvent> Events, string? Draft)
 {
@@ -65,7 +69,7 @@ internal sealed class DraftJournal(string directory)
             command.ExecuteNonQuery();
             // A second instance must not displace the only recoverable run.
             var latest = ReadLatest(command);
-            if (latest?.Last == RunEvent.WriteIntent)
+            if (latest?.Last is RunEvent.WriteIntent or RunEvent.ReconciledExisting)
                 throw new InvalidTransitionException();
             // Serialize with approval admission and the tail of receipt commit.
             using var ownership = OperatingSystem.IsWindowsVersionAtLeast(10) &&
@@ -197,14 +201,70 @@ internal sealed class DraftJournal(string directory)
         Action? beforeCommit = null) =>
         ExecuteTransactionAsync((command, commit) =>
         {
-            if (run.Last != RunEvent.WriteIntent) throw new InvalidTransitionException();
+            if (run.Last is not (RunEvent.WriteIntent or RunEvent.ReconciledExisting))
+                throw new InvalidTransitionException();
             using var ownership = ClaimRun(run.Id);
             ReadIntent(command, run);
-            command.CommandText = "INSERT INTO events(run, sequence, state) VALUES ($id, 4, 'ClosedUnresolved')";
+            command.CommandText = """
+                INSERT INTO events(run, sequence, state)
+                VALUES ($id, $sequence, 'ClosedUnresolved')
+                """;
+            command.Parameters.AddWithValue("$sequence", run.Last == RunEvent.WriteIntent ? 4 : 5);
             if (command.ExecuteNonQuery() != 1) throw new InvalidTransitionException();
             commit();
             return run with { Events = [.. run.Events, RunEvent.ClosedUnresolved] };
         }, token, beforeCommit: beforeCommit);
+
+    internal async Task<ExistingReportReview> PrepareExistingReportAsync(
+        DraftRun run, ReportGrant grant, CancellationToken token)
+    {
+        ExistingReportReview? prepared = null;
+        bool transferred = false;
+        try
+        {
+            var review = await ExecuteAsync(command =>
+            {
+                if (run.Last != RunEvent.WriteIntent) throw new InvalidTransitionException();
+                var (parent, _) = ReadIntent(command, run, grant);
+                return prepared = grant.PrepareExistingReport(run, parent, token);
+            }, token).ConfigureAwait(false);
+            review.TransferGrant();
+            transferred = true;
+            return review;
+        }
+        finally
+        {
+            if (!transferred) prepared?.Dispose();
+        }
+    }
+
+    internal async Task<DraftRun> AcceptExistingReportAsync(
+        DraftRun run, ExistingReportReview review, CancellationToken token, Action? beforeCommit = null)
+    {
+        try
+        {
+            using var ownership = ClaimRun(run.Id);
+            return await ExecuteTransactionAsync((command, commit) =>
+            {
+                if (run.Last != RunEvent.WriteIntent) throw new InvalidTransitionException();
+                ReadIntent(command, run);
+                review.Commit(run, () =>
+                {
+                    command.CommandText = """
+                        INSERT INTO events(run, sequence, state)
+                        VALUES ($id, 4, 'ReconciledExisting')
+                        """;
+                    if (command.ExecuteNonQuery() != 1) throw new InvalidTransitionException();
+                    commit();
+                }, token);
+                return run with { Events = [.. run.Events, RunEvent.ReconciledExisting] };
+            }, token, beforeCommit: beforeCommit).ConfigureAwait(false);
+        }
+        finally
+        {
+            review.Dispose();
+        }
+    }
 
     // A reopened NTFS file index can be reused. A comparison can disprove a match,
     // but cannot establish continuous ownership or promote an intent to a receipt.
@@ -222,7 +282,8 @@ internal sealed class DraftJournal(string directory)
     private static (string Parent, string? File) ReadIntent(SqliteCommand command, DraftRun run, ReportGrant? grant = null)
     {
         var current = ReadLatest(command);
-        if (run.Last is not (RunEvent.WriteIntent or RunEvent.Verified) || run.Draft is null ||
+        if (run.Last is not (RunEvent.WriteIntent or RunEvent.Verified or RunEvent.ReconciledExisting) ||
+            run.Draft is null ||
             current?.Id != run.Id || current.Last != run.Last || current.Draft != run.Draft ||
             current.Destination != run.Destination || (grant is not null && run.Destination != grant.Destination))
             throw new InvalidTransitionException();
@@ -283,11 +344,16 @@ internal sealed class DraftJournal(string directory)
         var terminal = reader.GetString(3) switch
         {
             nameof(RunEvent.Verified) => RunEvent.Verified,
+            nameof(RunEvent.ReconciledExisting) => RunEvent.ReconciledExisting,
             nameof(RunEvent.ClosedUnresolved) => RunEvent.ClosedUnresolved,
             _ => throw new InvalidTransitionException()
         };
-        if (reader.Read()) throw new InvalidTransitionException();
-        return run with { Events = [.. run.Events, terminal] };
+        run = run with { Events = [.. run.Events, terminal] };
+        if (!reader.Read()) return run;
+        if (terminal != RunEvent.ReconciledExisting || reader.GetInt64(2) != 5 ||
+            reader.GetString(3) != nameof(RunEvent.ClosedUnresolved) || reader.Read())
+            throw new InvalidTransitionException();
+        return run with { Events = [.. run.Events, RunEvent.ClosedUnresolved] };
     }
 
     // Microsoft.Data.Sqlite performs synchronous I/O even through its async APIs.

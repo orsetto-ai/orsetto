@@ -84,6 +84,35 @@ internal sealed class ReportGrant : IDisposable
         VerifyBytes(file, fileId, Utf8.GetBytes(draft), token);
     }
 
+    internal ExistingReportReview PrepareExistingReport(DraftRun run, string parentId, CancellationToken token)
+    {
+        if (run.Draft is null || run.Destination != Destination)
+            throw new InvalidTransitionException();
+        var scope = new NtfsScope();
+        bool prepared = false;
+        try
+        {
+            var root = scope.OpenFolder(folder, token);
+            CheckProject(root, parentId, token);
+            var file = scope.Open(root, "weekly-report.md", directory: false, exclusive: true);
+            var identity = NtfsScope.Identity(file);
+            var expected = Utf8.GetBytes(run.Draft);
+            VerifyBytes(file, identity, expected, token);
+            var review = new ExistingReportReview(run, this, scope, (commit, cancellation) =>
+            {
+                CheckProject(root, parentId, cancellation);
+                VerifyBytes(file, identity, expected, cancellation);
+                commit();
+            });
+            prepared = true;
+            return review;
+        }
+        finally
+        {
+            if (!prepared) scope.Dispose();
+        }
+    }
+
     private static void VerifyBytes(SafeFileHandle file, string fileId, byte[] expected, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -204,6 +233,47 @@ internal sealed class ReportGrant : IDisposable
     }
 }
 
+internal sealed class ExistingReportReview(
+    DraftRun run, ReportGrant grant, IDisposable scope, Action<Action, CancellationToken> verify) : IDisposable
+{
+    private readonly object gate = new();
+    private bool ownsGrant;
+    private bool consumed;
+    private bool disposed;
+
+    internal void TransferGrant()
+    {
+        lock (gate)
+        {
+            if (disposed) throw new InvalidTransitionException();
+            ownsGrant = true;
+        }
+    }
+
+    internal void Commit(DraftRun current, Action commit, CancellationToken token)
+    {
+        lock (gate)
+        {
+            if (disposed || consumed || current.Id != run.Id || current.Last != RunEvent.WriteIntent ||
+                current.Destination != run.Destination || current.Draft != run.Draft)
+                throw new InvalidTransitionException();
+            consumed = true;
+            verify(commit, token);
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            scope.Dispose();
+            if (ownsGrant) grant.Dispose();
+        }
+    }
+}
+
 // Walk from a local volume, never through a path-based reopen. Keep every parent
 // open without delete sharing until both reads finish. Reject all reparse tags.
 file sealed class NtfsScope : IDisposable
@@ -244,12 +314,13 @@ file sealed class NtfsScope : IDisposable
         return current;
     }
 
-    internal SafeFileHandle Open(SafeFileHandle? parent, string name, bool directory, bool remember = false)
+    internal SafeFileHandle Open(SafeFileHandle? parent, string name, bool directory, bool remember = false,
+        bool exclusive = false)
     {
         const uint attributes = 0x80, traverse = 0x20, readData = 1, synchronize = 0x100000;
         const uint openReparsePoint = 0x200000, synchronous = 0x20, folderOnly = 1, fileOnly = 0x40;
         uint access = attributes | synchronize | (directory ? traverse : remember ? 0 : readData);
-        var share = remember ? FileShare.ReadWrite | FileShare.Delete :
+        var share = exclusive ? FileShare.None : remember ? FileShare.ReadWrite | FileShare.Delete :
             directory ? FileShare.ReadWrite : FileShare.Read;
         int status = OpenNative(parent, name, access, share,
             openReparsePoint | synchronous | (directory ? folderOnly : fileOnly), out var handle);
