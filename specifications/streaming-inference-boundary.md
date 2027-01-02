@@ -118,7 +118,8 @@ checks that state between synchronous token-generation calls and calls generator
 cancellation after leaving the loop. The generator's termination option therefore
 does not, on this source path alone, establish interruption of an already-running
 token call. This is source analysis, not a measured upper bound or a claim about
-other backends or SDK versions.
+other backends or SDK versions. The open [upstream issue](https://github.com/microsoft/foundry-local/issues/1137)
+tracks interruption of Generator and Engine prefill and a bounded latency test.
 
 The opt-in `--streaming-demo` desktop window uses a scripted synthetic backend.
 It demonstrates partial text, cancellation, timeout, unavailability and failure;
