@@ -4,6 +4,21 @@ internal static class PrototypeTestProcess
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["handle-continuity-observer", var observerFixture])
+        {
+            HandleContinuityTests.RunObserverChild(observerFixture);
+            return;
+        }
+        if (args is ["handle-continuity-read-sharing", var readSharingFixture])
+        {
+            HandleContinuityTests.RunReadSharingChild(readSharingFixture);
+            return;
+        }
+        if (args is ["handle-continuity", var fixture])
+        {
+            HandleContinuityTests.RunChild(fixture);
+            return;
+        }
         if (args is ["conversation-owner", var ownerDirectory])
         {
             using var host = new ConversationHost(ownerDirectory);
