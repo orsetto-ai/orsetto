@@ -32,7 +32,7 @@ public sealed class InitializationDiagnosticsTests
     }
 
     [Fact]
-    public async Task NullCodeRemainsDistinctAndInnerExceptionsAreNotInspected()
+    public async Task NullCodeAndUnrecognizedDirectInnerRemainDistinct()
     {
         var inner = new FoundryLocalException("synthetic secret", FoundryLocalErrorCode.Network);
         var failure = new FoundryLocalException("synthetic secret", inner);
@@ -43,7 +43,41 @@ public sealed class InitializationDiagnosticsTests
 
         Assert.Same(failure, caught);
         Assert.Equal(0, result["sdk_error_category"]);
-        Assert.Single(result);
+        Assert.Equal(4, result["managed_error_category"]);
+        Assert.Equal(2, result.Count);
+        Assert.DoesNotContain("synthetic secret", JsonSerializer.Serialize(result));
+    }
+
+    [Fact]
+    public Task MissingNativeLibraryIsAClassifiedDirectInnerException() =>
+        AssertDirectInnerCategory(new DllNotFoundException("synthetic secret"), 1);
+
+    [Fact]
+    public Task MissingEntryPointIsAClassifiedDirectInnerException() =>
+        AssertDirectInnerCategory(new EntryPointNotFoundException("synthetic secret"), 2);
+
+    [Fact]
+    public Task InvalidBinaryFormatIsAClassifiedDirectInnerException() =>
+        AssertDirectInnerCategory(new BadImageFormatException("synthetic secret"), 3);
+
+    [Fact]
+    public Task NestedExceptionsAreNotTraversed() =>
+        AssertDirectInnerCategory(new TypeInitializationException("synthetic secret",
+            new DllNotFoundException("synthetic secret")), 4);
+
+    [Fact]
+    public async Task MissingInnerExceptionHasItsOwnCategory()
+    {
+        var failure = new FoundryLocalException("synthetic secret");
+        Dictionary<string, double> result = [];
+
+        var caught = await Assert.ThrowsAsync<FoundryLocalException>(
+            () => InitializationDiagnostics.CreateAsync(() => Task.FromException(failure), result));
+
+        Assert.Same(failure, caught);
+        Assert.Equal(0, result["sdk_error_category"]);
+        Assert.Equal(0, result["managed_error_category"]);
+        Assert.Equal(2, result.Count);
         Assert.DoesNotContain("synthetic secret", JsonSerializer.Serialize(result));
     }
 
@@ -69,5 +103,20 @@ public sealed class InitializationDiagnosticsTests
         await InitializationDiagnostics.CreateAsync(() => Task.CompletedTask, result);
 
         Assert.Empty(result);
+    }
+
+    private static async Task AssertDirectInnerCategory(Exception inner, int category)
+    {
+        var failure = new FoundryLocalException("synthetic secret", inner);
+        Dictionary<string, double> result = [];
+
+        var caught = await Assert.ThrowsAsync<FoundryLocalException>(
+            () => InitializationDiagnostics.CreateAsync(() => Task.FromException(failure), result));
+
+        Assert.Same(failure, caught);
+        Assert.Equal(0, result["sdk_error_category"]);
+        Assert.Equal(category, result["managed_error_category"]);
+        Assert.Equal(2, result.Count);
+        Assert.DoesNotContain("synthetic secret", JsonSerializer.Serialize(result));
     }
 }

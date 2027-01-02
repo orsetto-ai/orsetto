@@ -22,6 +22,17 @@ internal static class InitializationDiagnostics
                 FoundryLocalErrorCode.Network => 7,
                 _ => 8
             };
+            if (failure.ErrorCode is null)
+            {
+                result["managed_error_category"] = failure.InnerException switch
+                {
+                    null => 0,
+                    DllNotFoundException => 1,
+                    EntryPointNotFoundException => 2,
+                    BadImageFormatException => 3,
+                    _ => 4
+                };
+            }
             throw;
         }
     }

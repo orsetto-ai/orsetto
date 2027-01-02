@@ -315,8 +315,12 @@ result will additionally contain `sdk_error_category`: **0** for a null code,
 **5** InvalidUsage, **6** OperationCancelled, **7** Network and **8** for any
 unknown code. These are fixed categories, not raw numeric SDK values. Native
 cancellation normally becomes `OperationCanceledException`, not a coded
-exception. Only the directly caught exception is inspected; inner exceptions
-and their contents are not. Absence of the field does not identify a cause.
+exception. If that directly caught exception has a null code, a second field,
+`managed_error_category`, describes its direct inner exception only: **0** no
+inner exception, **1** `DllNotFoundException`, **2** `EntryPointNotFoundException`,
+**3** `BadImageFormatException`, or **4** any other type. It does not identify
+the failing library or prove the origin of the exception; nested exceptions and
+exception contents are not inspected. Absence of either field does not identify a cause.
 Stage 5 also includes checks outside `CreateAsync`, and the earlier 5/4 result
 contained no SDK category and cannot be retrospectively classified.
 

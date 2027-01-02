@@ -244,6 +244,19 @@ class ProofTests(unittest.TestCase):
             {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": "synthetic secret"},
             {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": {"path": "synthetic"}},
             {"passed": 0, "stage": 5, "error": 4, "sdk_error_code": 3},
+            {"passed": 0, "stage": 5, "error": 4, "managed_error_category": 1},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 1, "managed_error_category": 1},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 0, "managed_error_category": 5},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 0, "managed_error_category": -1},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 0, "managed_error_category": 1.0},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 0, "managed_error_category": True},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 0, "managed_error_category": None},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 0,
+             "managed_error_category": "synthetic secret"},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 0,
+             "managed_error_category": {"path": "synthetic"}},
+            {"passed": 0, "stage": 5, "error": 4, "sdk_error_category": 0,
+             "exception_type": "synthetic secret"},
             {"passed": 0, "stage": 6, "error": 4, "sdk_error_category": 3},
             {"passed": 0, "stage": 5, "error": 1, "sdk_error_category": 3},
             {"passed": 1, "stage": 3, "error": 0, "sdk_error_category": 3},
@@ -268,8 +281,24 @@ class ProofTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run.ProofFailure(stage, error, category)
 
+    def test_managed_categories_are_allowlisted_and_preserved(self):
+        for category in range(5):
+            artifact = {"passed": 0, "stage": 5, "error": 4,
+                        "sdk_error_category": 0, "managed_error_category": category}
+            with self.subTest(category=category):
+                result = run.read_result(archive(artifact), True)
+                self.assertEqual(result, artifact)
+                self.assertEqual(run.ProofFailure(5, 4, 0, category).report(),
+                                 {**artifact, "cleanup_failed": 0})
+
+    def test_failure_report_rejects_invalid_managed_categories(self):
+        for sdk, category in [(None, 1), (1, 1), (0, 5), (0, True), (0, 1.0)]:
+            with self.subTest(sdk=sdk, category=category):
+                with self.assertRaises(ValueError):
+                    run.ProofFailure(5, 4, sdk, category)
+
     def test_initialization_category_survives_cleanup_failure(self):
-        primary = run.ProofFailure(5, 4, 7)
+        primary = run.ProofFailure(5, 4, 0, 1)
         with self.assertRaises(run.ProofFailure) as failure:
             try:
                 raise primary
@@ -280,7 +309,7 @@ class ProofTests(unittest.TestCase):
         self.assertIs(failure.exception, primary)
         self.assertEqual(primary.report(),
                          {"passed": 0, "stage": 5, "error": 4,
-                          "sdk_error_category": 7, "cleanup_failed": 1})
+                          "sdk_error_category": 0, "managed_error_category": 1, "cleanup_failed": 1})
         self.assertNotIn("synthetic secret", str(primary))
 
     def test_positive_control_rejects_initialization_category(self):
