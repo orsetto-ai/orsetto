@@ -19,4 +19,11 @@ The local mode runs six one-shot cases against the cached named CPU model, using
 
 The expected total is eight actual model requests and two actual synthetic reads. The result reports `agent_valid`, `agent_invalid`, `agent_malformed`, `agent_repeated`, `agent_missing`, and `agent_denied` only after verifying each observed proposal category and dispatcher outcome; request and invocation totals come from the adapter and action boundary counters. Any unexpected native output fails the proof without retry, logging raw model output or altering it to fit a case.
 
+For a failed agent stage only, the harness adds two bounded numeric diagnostics; both are omitted after success:
+
+- `agent_case`: `0` binding/setup, `1` valid, `2` unoffered, `3` malformed arguments, `4` repeated id, `5` missing tool, `6` denied grant.
+- `agent_failure`: `1` binding, `2` malformed/oversized proposal parse, `3` proposal shape or witness mismatch, `4` dispatcher outcome, `5` model-request/action counts, `6` receipt identity/content, `7` local inference failure or timeout, `8` unexpected proof failure.
+
+These codes report only the failed stage/category, never exception text, SDK diagnostics, prompts or model output. The parser/host maps them to the sanitized proof result; successful output retains the exact six flags and actual request/invocation totals.
+
 The full native pipeline owns manager initialization, cached model resolution at `/model`, CPU registration metadata, model load, `ChatSession`, bounded inference, idle wait, unload, unregister and manager disposal. It uses the same named model and safe in-process configuration as the trained proof. Native initialization and model generation are deliberately excluded from unit tests; execute the dedicated proof only inside the existing confined Linux harness. No service, listener, network fallback, download, shell tool, real workspace or production project is involved.

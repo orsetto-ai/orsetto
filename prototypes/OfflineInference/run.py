@@ -48,6 +48,7 @@ AGENT_SUCCESS_FLAGS = {
     "agent_valid", "agent_invalid", "agent_malformed", "agent_repeated", "agent_missing", "agent_denied",
 }
 AGENT_RESULT_KEYS = {"passed", "stage", "error", "agent_model_requests", "agent_tool_invocations"} | AGENT_SUCCESS_FLAGS
+AGENT_DIAGNOSTIC_KEYS = {"agent_case", "agent_failure"}
 SDK_ERROR_CATEGORIES = frozenset(range(9))
 MANAGED_ERROR_CATEGORIES = frozenset(range(5))
 AGENT_FAILURE_STAGES = {0, 2, 4, 16, 17, 18}
@@ -58,7 +59,7 @@ HOST_STAGES = {20, 21, 22, 23, 30, 31, 32, 33, 34, 35, 36, 40, 41}
 class ProofFailure(ValueError):
     def __init__(self, stage, error, sdk_error_category=None, managed_error_category=None, *,
                  container_category=None, artifact_category=None, exit_category=None,
-                 oom_category=None, exit_detail=None):
+                 oom_category=None, exit_detail=None, agent_case=None, agent_failure=None):
         require(stage in NATIVE_FAILURE_STAGES | HOST_STAGES | {1})
         require(error in {1, 2, 3, 4, 5, 6, 7})
         require(sdk_error_category is None or (stage == 5 and error == 4 and type(sdk_error_category) is int
@@ -75,6 +76,10 @@ class ProofFailure(ValueError):
             stage == 34 and error == 5 and container_category == 3 and artifact_category == 1
             and type(oom_category) is int and oom_category in {0, 1, 2}
             and type(exit_detail) is int and exit_detail in {0, 1, 2, 3, 4, 5}))
+        require((agent_case is None and agent_failure is None) or (
+            stage == 17 and error in {1, 2, 3, 4}
+            and type(agent_case) is int and agent_case in range(7)
+            and type(agent_failure) is int and agent_failure in range(1, 9)))
         super().__init__("Proof failed.")
         self.stage, self.error, self.cleanup_failed = int(stage), int(error), False
         self.sdk_error_category = sdk_error_category
@@ -84,6 +89,8 @@ class ProofFailure(ValueError):
         self.exit_category = exit_category
         self.oom_category = oom_category
         self.exit_detail = exit_detail
+        self.agent_case = agent_case
+        self.agent_failure = agent_failure
 
     def report(self):
         result = {"passed": 0, "stage": self.stage, "error": self.error,
@@ -97,6 +104,8 @@ class ProofFailure(ValueError):
                           exit_category=self.exit_category)
         if self.oom_category is not None:
             result.update(oom_category=self.oom_category, exit_detail=self.exit_detail)
+        if self.agent_case is not None:
+            result.update(agent_case=self.agent_case, agent_failure=self.agent_failure)
         return result
 
 
@@ -285,10 +294,16 @@ def read_result(archive, offline, trained=False, agent=False):
         result = json.loads(source.read())
     expected_keys = AGENT_RESULT_KEYS if agent else RESULT_KEYS | (TRAINED_RESULT_KEYS if trained else set())
     require(type(result) is dict and set(result) <= expected_keys
-            | {"sdk_error_category", "managed_error_category"})
+            | {"sdk_error_category", "managed_error_category"}
+            | (AGENT_DIAGNOSTIC_KEYS if agent else set()))
     require(all(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 2**53
                 for value in result.values()))
     require(result.get("passed") in {0, 1})
+    if set(result) & AGENT_DIAGNOSTIC_KEYS:
+        require(agent and result["passed"] == 0 and result.get("stage") == 17
+                and result.get("error") in {1, 2, 3, 4})
+        require(AGENT_DIAGNOSTIC_KEYS <= set(result)
+                and result["agent_case"] in range(7) and result["agent_failure"] in range(1, 9))
     if "sdk_error_category" in result:
         require(offline and result["passed"] == 0 and result.get("stage") == 5 and result.get("error") == 4)
         require(type(result["sdk_error_category"]) is int
@@ -303,6 +318,7 @@ def read_result(archive, offline, trained=False, agent=False):
         require(result.get("error") in {1, 2, 3, 4})
         names = ["passed", "stage", "error"]
         names.extend(name for name in ("sdk_error_category", "managed_error_category") if name in result)
+        names.extend(name for name in ("agent_case", "agent_failure") if name in result)
         return {name: int(result[name]) for name in names}
     require(result.get("error") == 0 and result.get("stage") == (3 if offline else 1))
     if offline:
@@ -410,7 +426,8 @@ def run_container(seccomp, offline, trained=False, image=IMAGE, model_directory=
         result = read_container_result(identifier, exit_code, offline, trained, agent=agent)
         if result["passed"] == 0:
             raise ProofFailure(result["stage"], result["error"], result.get("sdk_error_category"),
-                               result.get("managed_error_category"))
+                               result.get("managed_error_category"), agent_case=result.get("agent_case"),
+                               agent_failure=result.get("agent_failure"))
         with phase(35, error=6):
             require(exit_code == b"0")
         return result

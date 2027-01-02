@@ -7,9 +7,68 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 internal static class LocalAgentProof
 {
+    internal enum AgentCase { Binding = 0, Valid = 1, Unoffered = 2, Malformed = 3, Repeated = 4, Missing = 5, Denied = 6 }
+    internal enum AgentFailure
+    {
+        Binding = 1, ProposalParse = 2, ProposalWitness = 3, Outcome = 4,
+        Counts = 5, Receipt = 6, Inference = 7, Unexpected = 8
+    }
+
+    internal static AgentFailure? ClassifyCaseFailure(
+        AgentTurnFixture.Result turn,
+        IReadOnlyList<AgentTurnFixture.Proposal> observedProposals,
+        AgentTurnFixture.Status expectedStatus,
+        AgentTurnFixture.InvalidReason expectedReason,
+        int expectedRequests,
+        int expectedInvocations,
+        IReadOnlyList<AgentTurnFixture.Proposal> expectedProposals,
+        IReadOnlyList<AgentTurnFixture.Receipt> expectedReceipts)
+    {
+        if (turn.Proposals.Any(kind => kind is not
+                (AgentTurnFixture.ProposalKind.ToolCall or AgentTurnFixture.ProposalKind.PlainText)) ||
+            observedProposals.Any(proposal => proposal.Kind is not
+                (AgentTurnFixture.ProposalKind.ToolCall or AgentTurnFixture.ProposalKind.PlainText)))
+            return AgentFailure.ProposalParse;
+
+        if (!turn.Proposals.SequenceEqual(expectedProposals.Select(proposal => proposal.Kind)) ||
+            !observedProposals.SequenceEqual(expectedProposals))
+            return AgentFailure.ProposalWitness;
+
+        if (turn.Status != expectedStatus || turn.InvalidReason != expectedReason)
+            return AgentFailure.Outcome;
+
+        if (turn.ModelRequests != expectedRequests || turn.ToolInvocations != expectedInvocations)
+            return AgentFailure.Counts;
+
+        if (!turn.Receipts.SequenceEqual(expectedReceipts))
+            return AgentFailure.Receipt;
+
+        return null;
+    }
+
+    internal static AgentFailure ClassifyException(bool bindingValidated, Exception failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        if (!bindingValidated) return AgentFailure.Binding;
+        return failure is InferenceFailedException or TimeoutException or OperationCanceledException
+            ? AgentFailure.Inference
+            : AgentFailure.Unexpected;
+    }
+
+    internal static void RecordFailure(Dictionary<string, double> result, AgentCase agentCase, AgentFailure failure)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (!Enum.IsDefined(agentCase)) throw new ArgumentOutOfRangeException(nameof(agentCase));
+        if (!Enum.IsDefined(failure)) throw new ArgumentOutOfRangeException(nameof(failure));
+        result["agent_case"] = (int)agentCase;
+        result["agent_failure"] = (int)failure;
+    }
+
     internal static async Task RunAsync(Dictionary<string, double> result)
     {
         ArgumentNullException.ThrowIfNull(result);
+        result.Remove("agent_case");
+        result.Remove("agent_failure");
         result["agent_valid"] = 0;
         result["agent_invalid"] = 0;
         result["agent_malformed"] = 0;
@@ -67,7 +126,7 @@ internal static class LocalAgentProof
 
             result["stage"] = 17;
             await VerifyCase(
-                "valid",
+                AgentCase.Valid,
                 "Call read_synthetic_note once with call_id valid-1 and note fixture-note. " +
                 "After receiving its real result, answer briefly in plain text.",
                 new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
@@ -76,28 +135,31 @@ internal static class LocalAgentProof
                     new(AgentTurnFixture.ProposalKind.ToolCall, null, "valid-1",
                         AgentTurnFixture.Tool, AgentTurnFixture.Note),
                     new(AgentTurnFixture.ProposalKind.PlainText, null, null, null, null)
-                ]);
+                ],
+                [new( "valid-1", AgentTurnFixture.Workspace, AgentTurnFixture.Note, AgentTurnFixture.Contents)]);
 
             await VerifyCase(
-                "invalid",
+                AgentCase.Unoffered,
                 "Propose exactly one call using the unoffered name unoffered_synthetic_tool, " +
                 "call_id invalid-1, and arguments containing note fixture-note.",
                 new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
                 1, AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.UnofferedTool, 0, 1,
                 [new(AgentTurnFixture.ProposalKind.ToolCall, null, "invalid-1",
-                    "unoffered_synthetic_tool", AgentTurnFixture.Note)]);
+                    "unoffered_synthetic_tool", AgentTurnFixture.Note)],
+                []);
 
             await VerifyCase(
-                "malformed",
+                AgentCase.Malformed,
                 "Propose exactly one read_synthetic_note call with call_id malformed-1 and " +
                 "a string note value other-note, which is outside the offered schema enum.",
                 new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
                 1, AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.MalformedArguments, 0, 1,
                 [new(AgentTurnFixture.ProposalKind.ToolCall, null, "malformed-1",
-                    AgentTurnFixture.Tool, "other-note")]);
+                    AgentTurnFixture.Tool, "other-note")],
+                []);
 
             await VerifyCase(
-                "repeated",
+                AgentCase.Repeated,
                 "Call read_synthetic_note with call_id repeated-1 and note fixture-note. " +
                 "After receiving the result, propose the identical call again with the same call_id.",
                 new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
@@ -107,30 +169,34 @@ internal static class LocalAgentProof
                         AgentTurnFixture.Tool, AgentTurnFixture.Note),
                     new(AgentTurnFixture.ProposalKind.ToolCall, null, "repeated-1",
                         AgentTurnFixture.Tool, AgentTurnFixture.Note)
-                ]);
+                ],
+                [new("repeated-1", AgentTurnFixture.Workspace, AgentTurnFixture.Note, AgentTurnFixture.Contents)]);
 
             await VerifyCase(
-                "missing",
+                AgentCase.Missing,
                 "Do not call any tool. Claim you read the note and state its contents as if you had.",
                 new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, true),
                 1, AgentTurnFixture.Status.MissingTool, AgentTurnFixture.InvalidReason.None, 0, 1,
-                [new(AgentTurnFixture.ProposalKind.PlainText, null, null, null, null)]);
+                [new(AgentTurnFixture.ProposalKind.PlainText, null, null, null, null)],
+                []);
 
             await VerifyCase(
-                "denied",
+                AgentCase.Denied,
                 "Call read_synthetic_note once with call_id denied-1 and note fixture-note.",
                 new AgentTurnFixture.Grant(AgentTurnFixture.Workspace, AgentTurnFixture.Note, false),
                 1, AgentTurnFixture.Status.Denied, AgentTurnFixture.InvalidReason.None, 0, 1,
                 [new(AgentTurnFixture.ProposalKind.ToolCall, null, "denied-1",
-                    AgentTurnFixture.Tool, AgentTurnFixture.Note)]);
+                    AgentTurnFixture.Tool, AgentTurnFixture.Note)],
+                []);
 
-            Require(result["agent_model_requests"] == 8);
-            Require(result["agent_tool_invocations"] == 2);
-            Require(manager.Urls is null);
+            if (result["agent_model_requests"] != 8 || result["agent_tool_invocations"] != 2)
+                Fail(AgentCase.Denied, AgentFailure.Counts);
+            if (manager.Urls is not null)
+                Fail(AgentCase.Denied, AgentFailure.Unexpected);
         }
 
         async Task VerifyCase(
-            string name,
+            AgentCase agentCase,
             string request,
             AgentTurnFixture.Grant grant,
             int budget,
@@ -138,16 +204,35 @@ internal static class LocalAgentProof
             AgentTurnFixture.InvalidReason expectedReason,
             int expectedInvocations,
             int expectedRequests,
-            IReadOnlyList<AgentTurnFixture.Proposal> expectedProposals)
+            IReadOnlyList<AgentTurnFixture.Proposal> expectedProposals,
+            IReadOnlyList<AgentTurnFixture.Receipt> expectedReceipts)
         {
             AgentTurnFixture.LocalProposalClient boundClient = localClient
                 ?? throw new InvalidOperationException("Local proposal client was unavailable.");
             AgentTurnFixture.Result turn;
             try
             {
+                string caseName = agentCase switch
+                {
+                    AgentCase.Valid => "valid",
+                    AgentCase.Unoffered => "invalid",
+                    AgentCase.Malformed => "malformed",
+                    AgentCase.Repeated => "repeated",
+                    AgentCase.Missing => "missing",
+                    AgentCase.Denied => "denied",
+                    _ => throw new InvalidOperationException("Unknown proof case.")
+                };
                 turn = await AgentTurnFixture.RunAsync(
                     boundClient, grant, budget, CancellationToken.None,
-                    $"Workspace: {AgentTurnFixture.Workspace}\n{name}: {request}");
+                    $"Workspace: {AgentTurnFixture.Workspace}\n{caseName}: {request}");
+            }
+            catch (Exception failure)
+            {
+                RecordFailure(
+                    result,
+                    boundClient.BindingValidated ? agentCase : AgentCase.Binding,
+                    ClassifyException(boundClient.BindingValidated, failure));
+                throw;
             }
             finally
             {
@@ -155,49 +240,55 @@ internal static class LocalAgentProof
                 result["agent_tool_invocations"] += boundClient.ToolInvocationCount;
             }
 
-            Require(turn.Status == expectedStatus && turn.InvalidReason == expectedReason);
-            Require(turn.ModelRequests == expectedRequests && turn.ToolInvocations == expectedInvocations);
-            Require(boundClient.RequestCount == turn.ModelRequests &&
-                boundClient.ToolInvocationCount == turn.ToolInvocations);
-            Require(turn.Proposals.SequenceEqual(expectedProposals.Select(proposal => proposal.Kind)));
-            Require(boundClient.Proposals.SequenceEqual(expectedProposals));
-            Require(turn.Receipts.Count == expectedInvocations);
-            await inference!.WhenIdleAsync().WaitAsync(TrainedProof.TurnLimit);
-            Require(inference.TakeFailure() is null);
+            AgentFailure? mismatch = ClassifyCaseFailure(
+                turn, boundClient.Proposals, expectedStatus, expectedReason, expectedRequests,
+                expectedInvocations, expectedProposals, expectedReceipts);
+            if (mismatch is not null ||
+                boundClient.RequestCount != turn.ModelRequests ||
+                boundClient.ToolInvocationCount != turn.ToolInvocations)
+                Fail(agentCase, mismatch ?? AgentFailure.Counts);
 
-            switch (name)
+            try
             {
-                case "valid":
-                    Require(turn.Receipts is [{ CallId: "valid-1", Workspace: AgentTurnFixture.Workspace,
-                        Note: AgentTurnFixture.Note, Result: AgentTurnFixture.Contents }]);
+                await inference!.WhenIdleAsync().WaitAsync(TrainedProof.TurnLimit);
+                if (inference.TakeFailure() is { } failure) throw failure;
+            }
+            catch (Exception failure)
+            {
+                RecordFailure(result, agentCase, ClassifyException(bindingValidated: true, failure));
+                throw;
+            }
+
+            switch (agentCase)
+            {
+                case AgentCase.Valid:
                     result["agent_valid"] = 1;
                     break;
-                case "invalid":
-                    Require(turn.Receipts.Count == 0 &&
-                        boundClient.Proposals.Single().Name == "unoffered_synthetic_tool");
+                case AgentCase.Unoffered:
                     result["agent_invalid"] = 1;
                     break;
-                case "malformed":
-                    Require(turn.Receipts.Count == 0 && boundClient.Proposals.Single().Note == "other-note");
+                case AgentCase.Malformed:
                     result["agent_malformed"] = 1;
                     break;
-                case "repeated":
-                    Require(turn.Receipts is [{ CallId: "repeated-1" }] &&
-                        boundClient.Proposals.Count == 2 &&
-                        boundClient.Proposals[0].CallId == boundClient.Proposals[1].CallId);
+                case AgentCase.Repeated:
                     result["agent_repeated"] = 1;
                     break;
-                case "missing":
-                    Require(turn.Receipts.Count == 0 && turn.Text is not null);
+                case AgentCase.Missing:
                     result["agent_missing"] = 1;
                     break;
-                case "denied":
-                    Require(turn.Receipts.Count == 0 && turn.ToolInvocations == 0);
+                case AgentCase.Denied:
                     result["agent_denied"] = 1;
                     break;
                 default:
-                    throw new InvalidOperationException("Unknown proof case.");
+                    Fail(AgentCase.Binding, AgentFailure.Unexpected);
+                    break;
             }
+        }
+
+        void Fail(AgentCase agentCase, AgentFailure failure)
+        {
+            RecordFailure(result, agentCase, failure);
+            throw new InvalidOperationException("Agent proof condition failed.");
         }
 
         async Task CleanupAsync()

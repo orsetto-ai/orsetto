@@ -72,7 +72,7 @@ public sealed class AgentTurnProposalTests
     }
 
     [Fact]
-    public async Task LocalAdapterProjectsVerifiedHistoryAndDispatcherAloneCreatesReceipt()
+    public async Task ChatClientAgentDispatcherAndLocalAdapterCompleteTurnThroughStreamingClient()
     {
         using var backend = new ScriptedTextBackend(
             """{"type":"tool_call","call_id":"call-1","name":"read_synthetic_note","arguments":{"note":"fixture-note"}}""",
@@ -88,6 +88,10 @@ public sealed class AgentTurnProposalTests
             $"Workspace: {Workspace}\nRead the synthetic note.");
 
         Assert.Equal(Status.Success, result.Status);
+        Assert.Equal(TrainedProof.ModelId, client.ModelId);
+        Assert.Equal(LocalProposalClient.AgentName, client.BoundAgentName);
+        Assert.True(client.BindingValidated);
+        Assert.Equal(new[] { ProposalKind.ToolCall, ProposalKind.PlainText }, result.Proposals);
         Assert.Equal(2, result.ModelRequests);
         Assert.Equal(1, result.ToolInvocations);
         Assert.Equal(new Receipt("call-1", Workspace, Note, Contents), Assert.Single(result.Receipts));

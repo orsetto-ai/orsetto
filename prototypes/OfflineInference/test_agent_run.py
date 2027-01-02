@@ -109,7 +109,7 @@ class AgentProofTests(unittest.TestCase):
         self.assertEqual(calls[-1], ("docker", "rm", "--force", "--volumes", identifier))
 
     def test_native_agent_failure_stays_numeric_and_container_is_removed(self):
-        failure = {"passed": 0, "stage": 17, "error": 1}
+        failure = {"passed": 0, "stage": 17, "error": 1, "agent_case": 1, "agent_failure": 2}
         calls = []
         identifier = "a" * 64
 
@@ -131,6 +131,29 @@ class AgentProofTests(unittest.TestCase):
                                   model_directory=Path("synthetic-model"), agent=True)
         self.assertEqual(caught.exception.report(), {**failure, "cleanup_failed": 0})
         self.assertEqual(calls[-1], ("docker", "rm", "--force", "--volumes", identifier))
+
+    def test_failure_diagnostics_are_bounded_paired_and_agent_only(self):
+        valid = {"passed": 0, "stage": 17, "error": 1, "agent_case": 1, "agent_failure": 2}
+        self.assertEqual(run.read_result(archive(valid), True, True, agent=True), valid)
+        for key, values in {
+            "agent_case": (-1, 7, True, 1.5, "synthetic"),
+            "agent_failure": (0, 9, True, 2.5, "synthetic"),
+            "stage": (16, 18), "passed": (1,), "error": (0,),
+        }.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    run.read_result(archive({**valid, key: value}), True, True, agent=True)
+        for key in ("agent_case", "agent_failure"):
+            incomplete = dict(valid)
+            del incomplete[key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                run.read_result(archive(incomplete), True, True, agent=True)
+        for offline, trained in ((False, False), (True, False), (True, True)):
+            with self.subTest(offline=offline, trained=trained), self.assertRaises(ValueError):
+                run.read_result(archive(valid), offline, trained)
+        for case, reason in ((None, 2), (1, None), (True, 2), (1, 9), (1.0, 2)):
+            with self.subTest(case=case, reason=reason), self.assertRaises(ValueError):
+                run.ProofFailure(17, 1, agent_case=case, agent_failure=reason)
 
     def test_agent_entrypoint_rejects_unknown_arguments_before_acquisition(self):
         for arguments in ([], ["--run", "--agent"], ["--run", "synthetic-command"]):

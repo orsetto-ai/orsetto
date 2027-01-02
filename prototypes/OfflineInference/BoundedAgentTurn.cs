@@ -94,6 +94,8 @@ internal static class AgentTurnFixture
         if (budget > 3) throw new ArgumentOutOfRangeException(nameof(budget));
         if (client is not ScriptedClient and not LocalProposalClient)
             throw new ArgumentException("Only proof-owned clients are accepted.", nameof(client));
+        if (client is LocalProposalClient proposalClient)
+            proposalClient.BeginRun();
 
         string agentName = client is LocalProposalClient local ? LocalProposalClient.AgentName : Agent;
         string modelId = client is LocalProposalClient native ? native.ModelId : Model;
@@ -322,20 +324,30 @@ internal static class AgentTurnFixture
         }
 
         internal string ModelId { get; }
+        internal string? BoundAgentName => boundAgentName;
         internal int RequestCount { get; private set; }
         internal int ToolInvocationCount { get; private set; }
+        internal bool BindingValidated { get; private set; }
         internal Proposal? LastProposal { get; private set; }
         internal IReadOnlyList<Proposal> Proposals => proposals.ToArray();
+
+        internal void BeginRun()
+        {
+            if (Volatile.Read(ref active) != 0)
+                throw new InferenceBusyException();
+            boundAgentName = null;
+            RequestCount = 0;
+            ToolInvocationCount = 0;
+            BindingValidated = false;
+            proposals.Clear();
+            LastProposal = null;
+        }
 
         internal void Bind(string agentName)
         {
             if (agentName != AgentName)
                 throw new InvalidOperationException("Local agent identity binding failed.");
             boundAgentName = agentName;
-            RequestCount = 0;
-            ToolInvocationCount = 0;
-            proposals.Clear();
-            LastProposal = null;
         }
 
         internal void RecordToolInvocation() => ToolInvocationCount++;
@@ -349,10 +361,12 @@ internal static class AgentTurnFixture
                 throw new InferenceBusyException();
             try
             {
+                BindingValidated = false;
                 if (boundAgentName != AgentName)
                     throw new InvalidOperationException("Local agent was not bound.");
                 ValidateOptions(options);
                 var transcript = ProjectHistory(messages);
+                BindingValidated = true;
                 string prompt = CreatePrompt(transcript);
                 RequestCount++;
                 StringBuilder outputBuilder = new();

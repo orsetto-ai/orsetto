@@ -39,7 +39,15 @@ will require all six witnesses, eight actual model requests and two actual tool
 invocations; no streaming-proof metric will substitute for agent evidence.
 Stages 16, 17 and 18 will identify initialization, cases and cleanup respectively.
 Neither another proof's success nor fabricated model text will establish a
-successful agent action. Native verification of this new mode is pending.
+successful agent action.
+
+The [first confined agent run](https://github.com/orsetto-ai/orsetto/actions/runs/53321235340)
+at `7bdf2d16b1085dbf1e8b3093a161f91d4a60631f` returned
+`{"cleanup_failed":0,"error":1,"passed":0,"stage":17}`. It reached the case stage
+but did not establish which proposal or assertion failed. No retry or success
+is claimed. Failure-only bounded case/reason diagnostics will distinguish the
+next investigation without exporting model output. Native acceptance remains
+unverified.
 
 ## Separate trained-model candidate
 
