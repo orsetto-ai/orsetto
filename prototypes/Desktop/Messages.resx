@@ -85,4 +85,39 @@ Pin: {3}
 Tool result (one record): {4}</value></data>
   <data name="RecoveryContext" xml:space="preserve"><value>{0}
 New message outside the summary: {1}</value></data>
+  <data name="StreamingTitle" xml:space="preserve"><value>Streaming · Synthetic demo</value></data>
+  <data name="StreamingNotice" xml:space="preserve"><value>Responses are scripted. No model runs, and nothing is saved or sent over the network. Use sample text only. In the prompt, Enter adds a line and Ctrl+Enter sends.</value></data>
+  <data name="StreamingScenario" xml:space="preserve"><value>Scenario for the next request</value></data>
+  <data name="StreamingScenarioComplete" xml:space="preserve"><value>Complete response</value></data>
+  <data name="StreamingScenarioTimeout" xml:space="preserve"><value>Timeout with delayed cleanup</value></data>
+  <data name="StreamingScenarioUnavailable" xml:space="preserve"><value>Unavailable model</value></data>
+  <data name="StreamingScenarioFailure" xml:space="preserve"><value>Failure after partial text</value></data>
+  <data name="StreamingPrompt" xml:space="preserve"><value>Sample prompt</value></data>
+  <data name="StreamingSample" xml:space="preserve"><value>Show the sample meeting summary.</value></data>
+  <data name="StreamingSend" xml:space="preserve"><value>Send</value></data>
+  <data name="StreamingStop" xml:space="preserve"><value>Stop generation</value></data>
+  <data name="StreamingResponse" xml:space="preserve"><value>Scripted response (read-only)</value></data>
+  <data name="StreamingFirst" xml:space="preserve"><value>The guide is ready for review.</value></data>
+  <data name="StreamingSecond" xml:space="preserve"><value>&#10;The demo is scheduled for Monday.</value></data>
+  <data name="StreamingThird" xml:space="preserve"><value>&#10;The rehearsal date is still open.</value></data>
+  <data name="StreamingReady" xml:space="preserve"><value>Enter a sample prompt to try the demo.</value></data>
+  <data name="StreamingStarting" xml:space="preserve"><value>Waiting for the scripted response…</value></data>
+  <data name="StreamingReceiving" xml:space="preserve"><value>Receiving scripted text…</value></data>
+  <data name="StreamingStopping" xml:space="preserve"><value>Stop requested…</value></data>
+  <data name="StreamingCompleted" xml:space="preserve"><value>Scripted response complete.</value></data>
+  <data name="StreamingEmpty" xml:space="preserve"><value>The demo returned no text.</value></data>
+  <data name="StreamingCancelled" xml:space="preserve"><value>Request cancelled before any text arrived.</value></data>
+  <data name="StreamingCancelledPartial" xml:space="preserve"><value>Request cancelled. The response is incomplete.</value></data>
+  <data name="StreamingTimedOut" xml:space="preserve"><value>The request timed out before any text arrived.</value></data>
+  <data name="StreamingTimedOutPartial" xml:space="preserve"><value>The request timed out. The response is incomplete.</value></data>
+  <data name="StreamingFailed" xml:space="preserve"><value>The scripted request failed.</value></data>
+  <data name="StreamingFailedPartial" xml:space="preserve"><value>The scripted request failed. The response is incomplete.</value></data>
+  <data name="StreamingUnavailable" xml:space="preserve"><value>Simulated local model “{0}” is unavailable. Choose another scenario to continue.</value></data>
+  <data name="StreamingBusy" xml:space="preserve"><value>The demo could not start the request because the backend was busy.</value></data>
+  <data name="StreamingCleaning" xml:space="preserve"><value>The demo backend is still busy. Sending is disabled until cleanup finishes.</value></data>
+  <data name="StreamingAvailable" xml:space="preserve"><value>The demo backend is available again.</value></data>
+  <data name="StreamingLateFailure" xml:space="preserve"><value>The demo backend reported a failure after the request ended. It is no longer busy.</value></data>
+  <data name="StreamingLateUnavailable" xml:space="preserve"><value>The demo backend is no longer busy. It reported that simulated model “{0}” was unavailable.</value></data>
+  <data name="StreamingLateUnavailableUnknown" xml:space="preserve"><value>The demo backend is no longer busy. It reported that the simulated model was unavailable.</value></data>
+  <data name="StreamingCleanupFailed" xml:space="preserve"><value>Cleanup could not be confirmed. Sending remains disabled.</value></data>
 </root>

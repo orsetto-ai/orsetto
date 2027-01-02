@@ -15,7 +15,14 @@ public sealed class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { Args: ["--conversation-recovery"] } demo)
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { Args: ["--streaming-demo"] } streaming)
+        {
+            var client = new StreamingChatClient(new ScriptedStreamingBackend(), TimeSpan.FromSeconds(6));
+            var model = new StreamingViewModel(client);
+            streaming.MainWindow = new StreamingWindow { DataContext = model };
+            streaming.MainWindow.Closed += (_, _) => model.Dispose();
+        }
+        else if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { Args: ["--conversation-recovery"] } demo)
         {
             var model = new RecoveryViewModel();
             demo.MainWindow = new RecoveryWindow { DataContext = model };
