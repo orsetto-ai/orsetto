@@ -15,6 +15,7 @@ on:
         options:
           - synthetic
           - trained
+          - agent
         default: synthetic
       trained_authorized:
         description: Additionally authorize public trained-model acquisition and proof
@@ -54,3 +55,18 @@ jobs:
         run: python3 -B -m unittest test_run.py test_trained_run.py
       - name: Acquire pinned public trained model and run confined native proof
         run: python3 -B prototypes/OfflineInference/trained_run.py --run
+  agent:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.authorized == true && inputs.proof == 'agent' && inputs.trained_authorized == true }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test fail-closed orchestration without native initialization
+        working-directory: prototypes/OfflineInference
+        run: python3 -B -m unittest test_run.py test_trained_run.py test_agent_run.py
+      - name: Acquire pinned public model and run confined bounded agent proof
+        run: python3 -B prototypes/OfflineInference/agent_run.py --run

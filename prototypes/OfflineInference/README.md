@@ -22,6 +22,135 @@ first-token time, completion time and memory. The recorded timings do not
 establish a universal native-computation bound. Process restart, native desktop
 integration and SDK-downloaded public caches are not claimed by this prototype.
 
+## Separate bounded-agent proof
+
+The proposed `agent_run.py --run` mode will address issue #29 under epic #8,
+using the same pinned public trained model and confined image described below.
+The manual workflow's `agent` choice will require both `authorized` and
+`trained_authorized`; the default will remain the synthetic streaming proof.
+The connected host will acquire only the public inputs and build dependencies.
+Agent execution and model output will remain inside the offline container.
+
+The [bounded-agent checkpoint](../../specifications/agent-turn-checkpoint.md)
+will describe the non-invoking client, strict proposal parser, immutable grant
+and actual synthetic read receipt. Separate valid, unoffered-name, malformed,
+repeated, missing-tool and denied cases will be required. The numeric artifact
+will require all six witnesses, eight actual model requests and two actual tool
+invocations; no streaming-proof metric will substitute for agent evidence.
+Stages 16, 17 and 18 will identify initialization, cases and cleanup respectively.
+Neither another proof's success nor fabricated model text will establish a
+successful agent action.
+
+The [first confined agent run](https://github.com/orsetto-ai/orsetto/actions/runs/53321235340)
+at `7bdf2d16b1085dbf1e8b3093a161f91d4a60631f` returned
+`{"cleanup_failed":0,"error":1,"passed":0,"stage":17}`. It reached the case stage
+but did not establish which proposal or assertion failed. No retry or success
+is claimed. Failure-only bounded case/reason diagnostics will distinguish the
+next investigation without exporting model output. Native acceptance remains
+unverified.
+
+The [case-classified run](https://github.com/orsetto-ai/orsetto/actions/runs/53322921521)
+at `99091447efe9c5b26df509ebd2190206ac34504e` returned
+`{"agent_case":1,"agent_failure":2,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`:
+the valid case failed proposal parsing. The complete fake-backend client chain
+passed separately; it did not reproduce this native failure. An optional bounded
+format category will identify the structural rejection inside confinement
+without exporting text or relaxing JSON validation.
+
+The [JSON-guided run](https://github.com/orsetto-ai/orsetto/actions/runs/53326115814)
+at `81847a03481498a06600c2b42d4b6553b1aadd9e` returned
+`{"agent_case":1,"agent_failure":2,"agent_format":8,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`.
+The valid case still failed another protocol parse check despite generic
+JSON-object guidance. Native transport extraction and structural envelope
+guidance will be investigated next; the dispatcher and its invocation witnesses
+will remain strict. No native agent success is claimed.
+
+The [structural-envelope run](https://github.com/orsetto-ai/orsetto/actions/runs/53328991666)
+at `b52de7f756932cd336033adc4bcc62cefe23d818` returned
+`{"agent_case":1,"agent_failure":3,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`.
+Proposal parsing passed, but the valid-case shape/witness check failed.
+The adapter publishes generated text directly; a fake-session test separately
+verified unchanged JSON transport. The structural schema constrains the existing
+call/text envelope, not tool names, call IDs or argument contents. The next
+investigation found fixture-fixed first-call IDs and overly specific rejected
+names/argument values in the witness checks. Those checks will accept genuine
+provider IDs and genuinely rejected proposals without rewriting output; valid
+names/arguments and repeated actual IDs will remain strict. This does not prove
+which field differed in the failed run. Optional `agent_witness` categories 1-8
+will identify a remaining shape/witness failure only at stage 17 with
+`agent_failure=3`, without exporting proposal text. Success and other failure
+stages will forbid that field. Actual invocations and receipt identity will
+remain authoritative; this failed run is not acceptance.
+
+The [provider-ID and argument-projection run](https://github.com/orsetto-ai/orsetto/actions/runs/53333020741)
+at `f1a0f344cf5f0f1840f021cce4ea6d065b33c69f` returned
+`{"agent_case":1,"agent_failure":3,"agent_witness":2,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`.
+The valid case expected final text but received a call. The next investigation
+will check actual tool-result/history projection and the read-once-to-final
+instruction boundary. The model's proposal values were not exported; this
+result alone does not establish their identities or contents. The corrected
+ID and malformed-object boundaries passed fake tests and scoped review,
+but native agent acceptance remains unverified.
+
+The [receipt-derived final-guidance run](https://github.com/orsetto-ai/orsetto/actions/runs/53334272712)
+at `ba6a29b77373b5df58bbf62a8243a72691954a1d` returned
+`{"agent_case":2,"agent_failure":3,"agent_witness":3,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`.
+The valid read-and-receipt case passed. The unoffered-name probe did not produce
+an unoffered name, so its rejection witness was not established. The next
+investigation will check whether the synthetic proposal instructions invite
+repair or substitution instead of preserving the requested input. No proposal
+values were exported, and no complete native-agent acceptance is claimed.
+
+The [clarified negative-proposal run](https://github.com/orsetto-ai/orsetto/actions/runs/53335051580)
+at `554cefb45ad7959f62555da883b77658753cccdf` returned the same
+case-2/name-witness failure. The valid native case passed again, but this model
+still substituted the offered name in the negative probe. That native witness
+will be recorded as unsupported rather than coerced or counted as passed.
+The next observation run will attempt the remaining cases only after checking
+actual dispatch, counts, receipts and inference idleness for each unsupported
+model-witness case. The shared client will be disposed during final cleanup.
+Unexpected projection, dispatcher, receipt, inference or cleanup failures will
+remain fatal. Failure-only numeric observations will preserve each completed
+case and unsupported witness without turning the overall proof into success.
+
+The [six-case observation candidate](https://github.com/orsetto-ai/orsetto/actions/runs/53339155827)
+at `19744fe9ba4c8e1803cbb1eeb38e2dee17bb86b6` returned
+`{"artifact_category":1,"cleanup_failed":0,"container_category":3,"error":5,"exit_category":3,"exit_detail":2,"oom_category":1,"passed":0,"stage":34}`.
+Docker reported OOMKilled and exit 137 under the 4 GiB bound. No case artifact
+was recovered, so this result does not establish how many cases completed.
+The next investigation will check the longer run's resource and SDK lifecycle
+boundary. This operational failure will not be counted as unsupported model
+generation or complete native acceptance.
+
+The source/fake lifecycle review found no definite C# retention defect:
+completed history, requests and streaming responses are cleared or disposed.
+It cannot establish native peak or retained memory. One subsequent agent-only
+experiment will use a fixed 6 GiB memory and memory-plus-swap limit, still with
+no swap, network, host mounts or added capabilities. Host validation will reject
+any other limit. The trained proof will remain at 4 GiB and the synthetic proof
+at 2 GiB. This will not establish a desktop hardware requirement or excuse
+another resource failure.
+
+The [6 GiB observation run](https://github.com/orsetto-ai/orsetto/actions/runs/53339863766)
+at `cf1e5ad82850b014ca5c50d687136bdefa0b5e9c` completed all six cases:
+
+```json
+{"agent_case":2,"agent_denied":1,"agent_failure":3,"agent_invalid":0,"agent_malformed":0,"agent_missing":0,"agent_model_requests":8,"agent_observed_cases":6,"agent_repeated":1,"agent_tool_invocations":4,"agent_valid":1,"agent_witness":3,"agent_witness_case_2":3,"agent_witness_case_3":4,"agent_witness_case_5":2,"cleanup_failed":0,"error":1,"passed":0,"stage":17}
+```
+
+The valid read/receipt/final, repeated-ID rejection and denied-grant cases
+passed. The unoffered-name, malformed-argument and missing-tool generation
+probes were unsupported: the model substituted a name, substituted arguments,
+and proposed a call instead of the requested text, respectively. Actual
+dispatcher outcomes, receipt provenance, counts and inference idleness were
+checked before each case was recorded. The total was eight model requests
+and four actual synthetic reads, not the eight/two all-supported expectation.
+The overall proof and workflow remain failed; no unsupported case counts as
+passed. Cleanup completed normally. The issue's disposable-checkpoint boundary
+permits recording these unsupported combinations, not claiming full native
+proposal-generation support. Native memory peak and desktop integration remain
+unverified.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not

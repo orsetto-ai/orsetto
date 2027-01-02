@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0] - 2027-01-02
+
+This planning pre-release records a disposable agent checkpoint, not a production application or native desktop integration.
+
+### Added
+
+- **Bounded local-agent checkpoint** - Record six confined Linux x64 model observations with actual read receipts, finite turns and scoped permission checks. Valid reads, repeated-call rejection and denied grants passed; negative-name, malformed-argument and missing-tool generation remain unsupported for the pinned model. The full native proof remains failed, not silently repaired.
+- **Separate safety evidence** - Fake-client checks verify malformed and unoffered calls are rejected without reads and fabricated text cannot stand in for a receipt. The agent-only observation experiment has a fixed 6 GiB, no-swap limit; native peak memory and other platforms remain unverified.
+
 ## [0.7.0] - 2027-01-02
 
 This planning pre-release extends a disposable prototype. It is not a production application and provides no installer or production support guarantee.

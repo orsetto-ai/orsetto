@@ -9,8 +9,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 internal static class TrainedProof
 {
-    private const string ModelId = "orsetto-qwen25-05b-instruct-generic-cpu:1";
-    private static readonly TimeSpan TurnLimit = TimeSpan.FromSeconds(180);
+    internal const string ModelId = "orsetto-qwen25-05b-instruct-generic-cpu:1";
+    internal static readonly TimeSpan TurnLimit = TimeSpan.FromSeconds(180);
     private static readonly (string Name, long Size, string Digest)[] Assets =
     [
         ("model.onnx", 191725, "4bab94c84fbdd6f3ef6351505aa3cad6d8011e99c5886b2e3def4ddd99f74cd3"),
@@ -62,7 +62,7 @@ internal static class TrainedProof
         Require(!FoundryLocalManager.IsInitialized);
     }
 
-    private static Configuration CreateConfiguration() => new()
+    internal static Configuration CreateConfiguration() => new()
     {
         AppName = "orsetto-offline-proof",
         AppDataDir = "/state/app",

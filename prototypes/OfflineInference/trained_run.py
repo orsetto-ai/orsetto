@@ -109,8 +109,9 @@ def fetch_bounded(name, destination):
         raise
 
 
-def main():
+def main(agent=False):
     with run.phase(20):
+        run.require(type(agent) is bool)
         run.require(sys.argv[1:] == ["--run"])
         run.require_hosted_runner()
         root = Path(__file__).resolve().parent
@@ -127,7 +128,8 @@ def main():
             for name in ("OfflineInference", "Desktop"):
                 (build / name).mkdir(mode=0o700)
             for name in ("OfflineInference.csproj", "NuGet.Config", "Program.cs",
-                         "TrainedProof.cs", "InitializationDiagnostics.cs", "packages.lock.json"):
+                         "TrainedProof.cs", "InitializationDiagnostics.cs", "BoundedAgentTurn.cs",
+                         "LocalAgentProof.cs", "packages.lock.json"):
                 source = root / name
                 run.require(source.is_file() and not source.is_symlink())
                 shutil.copyfile(source, build / "OfflineInference" / name)
@@ -148,7 +150,7 @@ def main():
         image_built = True
         run.run_container(seccomp, offline=False, trained=True, image=IMAGE)
         result = run.run_container(seccomp, offline=True, trained=True, image=IMAGE,
-                                   model_directory=context / "model")
+                                   model_directory=context / "model", agent=agent)
     finally:
         try:
             run.cleanup(lambda: shutil.rmtree(context), 40)
@@ -158,9 +160,9 @@ def main():
     print(json.dumps(result, sort_keys=True))
 
 
-def entrypoint():
+def entrypoint(agent=False):
     try:
-        main()
+        main(agent=agent)
         return 0
     except run.ProofFailure as failure:
         print(json.dumps(failure.report(), sort_keys=True), file=sys.stderr)

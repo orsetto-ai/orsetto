@@ -25,6 +25,27 @@ public sealed class FoundryLocalStreamingBackendTests
     }
 
     [Fact]
+    public async Task GeneratedStreamingTextIsPublishedVerbatimWithoutSerializingTheTerminalResponse()
+    {
+        const string generated = """{"type":"tool_call","call_id":"synthetic-call","name":"unoffered_tool","arguments":{"note":7}}""";
+        var session = new RetainingSession();
+        session.Planned.Enqueue(new SessionCall { GeneratedText = generated });
+        using var backend = new FoundryLocalStreamingBackend(session);
+        List<ChatResponseUpdate> updates = [];
+
+        await backend.RunAsync(First, null, update =>
+        {
+            updates.Add(update);
+            return ValueTask.CompletedTask;
+        }, CancellationToken.None);
+
+        ChatResponseUpdate update = Assert.Single(updates);
+        Assert.Equal(ChatRole.Assistant, update.Role);
+        Assert.Equal(generated, update.Text);
+        Assert.Equal(1UL, session.TurnCount);
+    }
+
+    [Fact]
     public void PopulatedSessionIsRejectedWithoutChangingOrDisposingIt()
     {
         var session = new RetainingSession();
@@ -62,6 +83,34 @@ public sealed class FoundryLocalStreamingBackendTests
 
         Assert.Equal(independent.Select(FoundryLocalStreamingBackend.MapMessage), session.Contexts[1]);
         Assert.Equal(new[] { 1UL }, session.UndoCounts);
+    }
+
+    [Fact]
+    public async Task RequestOptionsAreAppliedPerCallRatherThanRetainedBySession()
+    {
+        RequestOptions initial = new()
+        {
+            AdditionalOptions = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["guidance_data"] = "initial"
+            }
+        };
+        RequestOptions final = new()
+        {
+            AdditionalOptions = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["guidance_data"] = "final"
+            }
+        };
+        Queue<RequestOptions?> options = new([initial, final]);
+        var session = new RetainingSession();
+        using var backend = new FoundryLocalStreamingBackend(session, () => options.Dequeue());
+
+        await backend.RunAsync(First, null, _ => ValueTask.CompletedTask, CancellationToken.None);
+        await backend.RunAsync(First, null, _ => ValueTask.CompletedTask, CancellationToken.None);
+
+        Assert.Equal(new RequestOptions?[] { initial, final }, session.AppliedRequestOptions);
+        Assert.Empty(options);
     }
 
     public static IEnumerable<object?[]> InvalidRequests()
@@ -359,6 +408,7 @@ public sealed class FoundryLocalStreamingBackendTests
         internal List<FoundryMessageInput> History { get; } = [];
         internal List<FoundryMessageInput[]> Contexts { get; } = [];
         internal List<ulong> UndoCounts { get; } = [];
+        internal List<RequestOptions?> AppliedRequestOptions { get; } = [];
         internal Queue<SessionCall> Planned { get; } = [];
         internal ulong CompletedTurns { get; set; }
         internal bool StreamingEnabled { get; private set; }
@@ -394,17 +444,19 @@ public sealed class FoundryLocalStreamingBackendTests
         }
 
         public async Task<FinishReason> RunAsync(IReadOnlyList<FoundryMessageInput> messages,
-            Func<ChatResponseUpdate, ValueTask> publish, CancellationToken cancellationToken)
+            RequestOptions? requestOptions, Func<ChatResponseUpdate, ValueTask> publish,
+            CancellationToken cancellationToken)
         {
             Assert.False(running);
             running = true;
+            AppliedRequestOptions.Add(requestOptions);
             var call = Planned.Count == 0 ? new SessionCall() : Planned.Dequeue();
             Contexts.Add([.. History, .. messages]);
             call.Entered.SetResult();
             try
             {
                 if (call.CommitBeforePublish) Commit(messages);
-                await publish(new ChatResponseUpdate(ChatRole.Assistant, Reply.Text));
+                await publish(new ChatResponseUpdate(ChatRole.Assistant, call.GeneratedText));
                 if (call.WaitForCancellation) await call.Never.Task.WaitAsync(cancellationToken);
                 if (call.Failure is not null) throw call.Failure;
                 if (!call.CommitBeforePublish) Commit(messages);
@@ -445,6 +497,7 @@ public sealed class FoundryLocalStreamingBackendTests
         internal bool WaitForCancellation { get; init; }
         internal InvalidOperationException? Failure { get; init; }
         internal FinishReason Reason { get; init; } = FinishReason.Stop;
+        internal string GeneratedText { get; init; } = Reply.Text;
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Cleaning { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Cleanup { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

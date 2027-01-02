@@ -10,11 +10,14 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../OfflineInference/InitializationDiagnostics.cs" Link="InitializationDiagnostics.cs" />
+    <Compile Include="../OfflineInference/BoundedAgentTurn.cs" Link="BoundedAgentTurn.cs" />
     <Compile Include="../OfflineInference/Program.cs" Link="OfflineInferenceProgram.cs" />
+    <Compile Include="../OfflineInference/LocalAgentProof.cs" Link="LocalAgentProof.cs" />
     <Compile Include="../OfflineInference/TrainedProof.cs" Link="TrainedProof.cs" />
     <None Include="../OfflineInference/run.py" Link="OfflineInference/run.py"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../Desktop/Desktop.csproj" />
+    <PackageReference Include="Microsoft.Agents.AI" Version="1.25.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
