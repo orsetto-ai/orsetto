@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 namespace Desktop;
@@ -15,17 +15,12 @@ internal static class Fixture
         Open question: Is a rehearsal needed?
         """;
 
-    internal static ChatMessage[] Request(ReportGrant grant, CancellationToken token)
+    internal static string[] Read(ReportGrant grant, CancellationToken token)
     {
         var notes = grant.Read(token, "meeting-one.md", "meeting-two.md");
         if (!Matches(notes[0], First) || !Matches(notes[1], Second))
             throw new NoteException(ReadFailure.Invalid);
-        return
-        [
-            new(ChatRole.User, "Draft a weekly report listing the decisions and open questions."),
-            new(ChatRole.User, notes[0]),
-            new(ChatRole.User, notes[1])
-        ];
+        return notes;
     }
 
     private static bool Matches(string text, string expected)
@@ -40,29 +35,26 @@ internal sealed class DraftUnavailableException : Exception { }
 
 internal sealed class FixtureClient(bool simulateFailure) : IChatClient
 {
-    public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        var notes = messages.Skip(1).Select(message => message.Text.ReplaceLineEndings("\n").Split('\n')).ToArray();
-        await Task.Delay(1200, cancellationToken);
-        if (simulateFailure)
-            throw new DraftUnavailableException();
+        CancellationToken cancellationToken = default) => throw new NotSupportedException();
 
-        yield return new ChatResponseUpdate(ChatRole.Assistant,
-            $"Decisions\n{notes[0][0].TrimEnd()}\n{notes[1][0].TrimEnd()}\n\n");
-        await Task.Delay(1200, cancellationToken);
-        yield return new ChatResponseUpdate(ChatRole.Assistant,
-            $"Open questions\n{notes[0][1]}\n{notes[1][1]}");
-    }
-
-    public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+    public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
-        var text = new System.Text.StringBuilder();
-        await foreach (var update in GetStreamingResponseAsync(messages, options, cancellationToken))
-            text.Append(update.Text);
-        return new ChatResponse(new ChatMessage(ChatRole.Assistant, text.ToString()));
+        var history = messages.ToArray();
+        if (history.Length == 1)
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                [new FunctionCallContent("synthetic-read", ReportAgent.Tool, new Dictionary<string, object?>())])));
+        if (simulateFailure) throw new DraftUnavailableException();
+        var result = history.LastOrDefault()?.Contents.OfType<FunctionResultContent>().SingleOrDefault();
+        if (result?.Result is not string json ||
+            JsonSerializer.Deserialize<string[]>(json) is not { Length: 2 } notes)
+            throw new DraftUnavailableException();
+        cancellationToken.ThrowIfCancellationRequested();
+        var lines = notes.Select(note => note.ReplaceLineEndings("\n").Split('\n')).ToArray();
+        return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant,
+            $"Decisions\n{lines[0][0]}\n{lines[1][0]}\n\nOpen questions\n{lines[0][1]}\n{lines[1][1]}")));
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) =>

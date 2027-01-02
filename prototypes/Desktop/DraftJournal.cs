@@ -14,6 +14,9 @@ internal sealed record DraftRun(Guid Id, string Destination, IReadOnlyList<RunEv
 {
     public RunEvent Last => Events[^1];
 }
+internal enum ReportSummaryState { Ready, Started, Updated, TimedOut, Failed, Busy }
+internal sealed record ReportEvidence(string CallId, string First, string Second, string Summary,
+    ReportSummaryState SummaryState, string Attempt, bool SummaryUpdated);
 
 internal sealed class InvalidTransitionException : Exception { }
 internal sealed class JournalException(Exception cause) : Exception("Journal unavailable.", cause) { }
@@ -65,6 +68,11 @@ internal sealed class DraftJournal(string directory)
                     state TEXT NOT NULL, PRIMARY KEY(run, sequence));
                 CREATE TABLE IF NOT EXISTS summaries(
                     run TEXT PRIMARY KEY NOT NULL REFERENCES runs(id), draft TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS report_context(
+                    run TEXT PRIMARY KEY NOT NULL REFERENCES runs(id), call_id TEXT NOT NULL,
+                    first_note TEXT NOT NULL, second_note TEXT NOT NULL,
+                    summary TEXT NOT NULL, summary_state TEXT NOT NULL, attempt TEXT NOT NULL,
+                    summary_updated INTEGER NOT NULL);
                 """;
             command.ExecuteNonQuery();
             // A second instance must not displace the only recoverable run.
@@ -85,6 +93,89 @@ internal sealed class DraftJournal(string directory)
             commit();
             return new DraftRun(id, destination, [RunEvent.Drafting], null);
         }, token, create: true);
+
+    internal Task RecordReadAsync(Guid id, string callId, string[] notes, CancellationToken token) =>
+        ExecuteAsync(command =>
+        {
+            var current = ReadLatest(command);
+            if (current?.Id != id || current.Last != RunEvent.Drafting || notes.Length != 2 ||
+                string.IsNullOrWhiteSpace(callId))
+                throw new InvalidTransitionException();
+            command.Parameters.AddWithValue("$id", id.ToString());
+            command.Parameters.AddWithValue("$call", callId);
+            command.Parameters.AddWithValue("$first", notes[0]);
+            command.Parameters.AddWithValue("$second", notes[1]);
+            command.Parameters.AddWithValue("$summary", string.Join("\n\n", notes));
+            command.CommandText = """
+                INSERT INTO report_context(run, call_id, first_note, second_note, summary, summary_state, attempt, summary_updated)
+                VALUES ($id, $call, $first, $second, $summary, 'Ready', '', 0)
+                """;
+            command.ExecuteNonQuery();
+            return true;
+        }, token);
+
+    internal Task<ReportEvidence?> ReadEvidenceAsync(Guid id, CancellationToken token) =>
+        ExecuteAsync(command => ReadEvidence(command, id), token);
+
+    private static ReportEvidence? ReadEvidence(SqliteCommand command, Guid id)
+    {
+        command.Parameters.Clear();
+        command.CommandText = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'report_context'";
+        if (command.ExecuteScalar() is null) return null;
+        command.Parameters.AddWithValue("$id", id.ToString());
+        command.CommandText = """
+            SELECT call_id, first_note, second_note, summary, summary_state, attempt, summary_updated
+            FROM report_context WHERE run = $id
+            """;
+        using var rows = command.ExecuteReader();
+        if (!rows.Read()) return null;
+        if (!Enum.TryParse<ReportSummaryState>(rows.GetString(4), out var state) ||
+            state.ToString() != rows.GetString(4))
+            throw new InvalidTransitionException();
+        return new(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3), state, rows.GetString(5),
+            rows.GetInt64(6) == 1);
+    }
+
+    internal Task<ReportEvidence> StartSummaryAsync(DraftRun run, CancellationToken token) =>
+        ExecuteAsync(command =>
+        {
+            var current = ReadLatest(command);
+            if (current?.Id != run.Id || current.Last != RunEvent.Pending ||
+                current.Destination != run.Destination || current.Draft != run.Draft)
+                throw new InvalidTransitionException();
+            var evidence = ReadEvidence(command, run.Id) ?? throw new InvalidTransitionException();
+            var attempt = Guid.NewGuid().ToString("N");
+            command.Parameters.AddWithValue("$attempt", attempt);
+            command.CommandText = "UPDATE report_context SET summary_state = 'Started', attempt = $attempt WHERE run = $id";
+            command.ExecuteNonQuery();
+            return evidence with { SummaryState = ReportSummaryState.Started, Attempt = attempt };
+        }, token);
+
+    internal Task<ReportEvidence> FinishSummaryAsync(DraftRun run, ReportEvidence started,
+        ReportSummaryState outcome, string? summary, CancellationToken token, Action? beforeCommit = null) =>
+        ExecuteAsync(command =>
+        {
+            var current = ReadLatest(command);
+            var evidence = ReadEvidence(command, run.Id);
+            if (current?.Id != run.Id || current.Last != RunEvent.Pending ||
+                current.Destination != run.Destination || current.Draft != run.Draft ||
+                evidence != started || started.SummaryState != ReportSummaryState.Started ||
+                outcome is not (ReportSummaryState.Updated or ReportSummaryState.TimedOut or ReportSummaryState.Failed or ReportSummaryState.Busy) ||
+                outcome == ReportSummaryState.Updated && string.IsNullOrWhiteSpace(summary))
+                throw new InvalidTransitionException();
+            command.Parameters.AddWithValue("$state", outcome.ToString());
+            var resultSummary = outcome == ReportSummaryState.Updated
+                ? summary ?? throw new InvalidTransitionException() : started.Summary;
+            command.Parameters.AddWithValue("$summary", resultSummary);
+            command.Parameters.AddWithValue("$updated", outcome == ReportSummaryState.Updated || started.SummaryUpdated ? 1 : 0);
+            command.CommandText = """
+                UPDATE report_context SET summary = $summary, summary_state = $state, summary_updated = $updated
+                WHERE run = $id
+                """;
+            command.ExecuteNonQuery();
+            return started with { Summary = resultSummary, SummaryState = outcome,
+                SummaryUpdated = outcome == ReportSummaryState.Updated || started.SummaryUpdated };
+        }, token, beforeCommit: beforeCommit);
 
     internal Task<DraftRun> FinishAsync(Guid id, RunEvent next, string? draft, CancellationToken token,
         Action? beforeCommit = null) =>
@@ -357,13 +448,14 @@ internal sealed class DraftJournal(string directory)
     }
 
     // Microsoft.Data.Sqlite performs synchronous I/O even through its async APIs.
-    private Task<T> ExecuteAsync<T>(Func<SqliteCommand, T> operation, CancellationToken token, bool create = false) =>
+    private Task<T> ExecuteAsync<T>(Func<SqliteCommand, T> operation, CancellationToken token,
+        bool create = false, Action? beforeCommit = null) =>
         ExecuteTransactionAsync((command, commit) =>
         {
             var result = operation(command);
             commit();
             return result;
-        }, token, create);
+        }, token, create, beforeCommit);
 
     private Task<T> ExecuteTransactionAsync<T>(Func<SqliteCommand, Action, T> operation,
         CancellationToken token, bool create = false, Action? beforeCommit = null) =>

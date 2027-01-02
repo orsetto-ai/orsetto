@@ -84,7 +84,7 @@ public sealed class DraftTests : IDisposable
     [NtfsFact]
     public async Task EvenAnExactFixtureHardLinkIsNotAnApprovedFile()
     {
-        var model = Create(_ => throw new InvalidOperationException("Unexpected client"));
+        var model = Create(fail => new FixtureClient(fail));
         await model.SelectCommand.ExecuteAsync(null);
         Assert.Equal(DraftState.Ready, model.State);
         string path = Path.Combine(selected, "meeting-one.md");
@@ -95,7 +95,7 @@ public sealed class DraftTests : IDisposable
             ReportGrant.ForFile(path, default)).Failure);
         using var grant = ReportGrant.ForFolder(selected, default);
         Assert.Equal(ReadFailure.Denied, Assert.Throws<NoteException>(() =>
-            Fixture.Request(grant, default)).Failure);
+            Fixture.Read(grant, default)).Failure);
         await model.StartAsync();
         Assert.Equal(DraftState.Denied, model.State);
         Assert.False(model.ActionCommand.CanExecute(null));
@@ -106,7 +106,7 @@ public sealed class DraftTests : IDisposable
     [NtfsFact]
     public async Task JunctionToMovedValidFixtureIsDeniedEvenWhenRootIdentityMatches()
     {
-        var model = Create(_ => throw new InvalidOperationException("Unexpected client"));
+        var model = Create(fail => new FixtureClient(fail));
         await model.SelectCommand.ExecuteAsync(null);
         Assert.Equal(DraftState.Ready, model.State);
         string outside = Path.Combine(fixture.FullName, "outside", "moved");
@@ -137,7 +137,7 @@ public sealed class DraftTests : IDisposable
         Assert.Equal(Fixture.First, Assert.Single(grant.Read(default, "meeting-one.md")));
         Assert.Equal(ReadFailure.Denied, Assert.Throws<NoteException>(() =>
             grant.Read(default, "meeting-two.md")).Failure);
-        Assert.Equal(ReadFailure.Denied, Assert.Throws<NoteException>(() => Fixture.Request(grant, default)).Failure);
+        Assert.Equal(ReadFailure.Denied, Assert.Throws<NoteException>(() => Fixture.Read(grant, default)).Failure);
         File.Move(path, path + ".old");
         File.Copy(decoy, path);
         Assert.Equal(ReadFailure.Moved, Assert.Throws<NoteException>(() =>
@@ -159,7 +159,7 @@ public sealed class DraftTests : IDisposable
     [InlineData(true)]
     public async Task MovingOrReplacingSelectionBlocksGeneration(bool replace)
     {
-        var model = Create(_ => throw new InvalidOperationException("Unexpected client"));
+        var model = Create(fail => new FixtureClient(fail));
         await model.SelectCommand.ExecuteAsync(null);
         Directory.Move(selected, selected + "-moved");
         if (replace)
@@ -182,9 +182,9 @@ public sealed class DraftTests : IDisposable
     [InlineData(DraftState.TooLarge)]
     [InlineData(DraftState.EmptyNote)]
     [InlineData(DraftState.Invalid)]
-    public async Task SecondNoteFailureIsVisibleBeforeClientCreation(DraftState expected)
+    public async Task SecondNoteFailureIsVisibleBeforeAnyToolReceipt(DraftState expected)
     {
-        var model = Create(_ => throw new InvalidOperationException("Unexpected client"));
+        var model = Create(fail => new FixtureClient(fail));
         await model.SelectCommand.ExecuteAsync(null);
         Assert.Equal(DraftState.Ready, model.State);
         string path = Path.Combine(selected, "meeting-two.md");
@@ -207,6 +207,8 @@ public sealed class DraftTests : IDisposable
         Assert.DoesNotContain(selected, model.Status);
         Assert.DoesNotContain("DECOY", model.Status);
         Assert.Equal(RunEvent.Failed, (await new DraftJournal(storage).RecoverAsync(default))?.Last);
+        var failed = await new DraftJournal(storage).RecoverAsync(default);
+        Assert.Null(await new DraftJournal(storage).ReadEvidenceAsync(failed!.Id, default));
         Assert.False(File.Exists(destination));
         Assert.Equal("OUTSIDE-FOLDER DECOY: preserve this file unchanged.", File.ReadAllText(decoy));
     }
@@ -217,13 +219,9 @@ public sealed class DraftTests : IDisposable
     [NtfsFact]
     public async Task ClientReceivesOnlyTheValidatedSnapshotIncludingOriginalLineEndings()
     {
-        var probe = new BlockingClient();
+        var probe = new BlockingClient(() => File.Copy(decoy, Path.Combine(selected, "meeting-one.md"), true));
         string first = Path.Combine(selected, "meeting-one.md");
-        var model = Create(_ =>
-        {
-            File.Copy(decoy, first, true);
-            return probe;
-        });
+        var model = Create(_ => probe);
         await model.SelectCommand.ExecuteAsync(null);
         string actual = Fixture.First.ReplaceLineEndings("\r\n") + "\r\n";
         File.WriteAllText(first, actual);
@@ -423,7 +421,7 @@ public sealed class DraftTests : IDisposable
     [NtfsFact]
     public async Task ChangedSecondNoteBlocksTheEntireRequest()
     {
-        var model = Create(_ => throw new InvalidOperationException("Unexpected client"));
+        var model = Create(fail => new FixtureClient(fail));
         await model.SelectCommand.ExecuteAsync(null);
         Assert.Equal(DraftState.Ready, model.State);
         File.Copy(decoy, Path.Combine(selected, "meeting-two.md"), true);
@@ -439,9 +437,12 @@ public sealed class DraftTests : IDisposable
     public async Task InvalidNotesNeverReachClient()
     {
         File.Copy(decoy, Path.Combine(selected, "meeting-two.md"), true);
-        var model = Create(_ => throw new InvalidOperationException());
+        var model = Create(fail => new FixtureClient(fail));
         await model.SelectCommand.ExecuteAsync(null);
+        await model.StartAsync();
         Assert.Equal(DraftState.Invalid, model.State);
+        var failed = await new DraftJournal(storage).RecoverAsync(default);
+        Assert.Null(await new DraftJournal(storage).ReadEvidenceAsync(failed!.Id, default));
         Assert.False(model.ActionCommand.CanExecute(null));
         Assert.DoesNotContain("DECOY", model.Status);
     }
@@ -554,7 +555,7 @@ public sealed class DraftTests : IDisposable
             assembly => assembly.Name?.StartsWith("System.Net", StringComparison.Ordinal) == true);
     }
 
-    private sealed class BlockingClient : IChatClient
+    private sealed class BlockingClient(Action? afterReceipt = null) : IChatClient
     {
         public TaskCompletionSource Streaming { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource neverCompletes = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -571,9 +572,21 @@ public sealed class DraftTests : IDisposable
             await neverCompletes.Task.WaitAsync(cancellationToken);
         }
 
-        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
-            ChatOptions? options = null, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+        public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            var history = messages.ToArray();
+            if (history.Length == 1)
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant,
+                    [new FunctionCallContent("read", ReportAgent.Tool, new Dictionary<string, object?>())]));
+            var result = Assert.Single(history[^1].Contents.OfType<FunctionResultContent>());
+            var notes = System.Text.Json.JsonSerializer.Deserialize<string[]>(Assert.IsType<string>(result.Result));
+            Messages = [history[0].Text, .. Assert.IsType<string[]>(notes)];
+            afterReceipt?.Invoke();
+            Streaming.TrySetResult();
+            await neverCompletes.Task.WaitAsync(cancellationToken);
+            throw new InvalidOperationException("The blocking fixture unexpectedly completed.");
+        }
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
         public void Dispose() => Disposed = true;
     }
