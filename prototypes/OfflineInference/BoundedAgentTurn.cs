@@ -44,7 +44,31 @@ internal static class AgentTurnFixture
         IReadOnlyList<ProposalKind> Proposals);
     internal sealed record Proposal(
         ProposalKind Kind, string? Text, string? CallId, string? Name, string? Note,
-        ProposalFormat? Format = null);
+        ProposalFormat? Format = null,
+        Dictionary<string, object?>? Arguments = null);
+
+    internal static bool IsAllowedNoteValue(object? value) =>
+        value is string note && note == Note;
+
+    internal static bool TryGetAllowedNote(
+        IEnumerable<KeyValuePair<string, object?>>? arguments,
+        out string note)
+    {
+        note = string.Empty;
+        if (arguments is null) return false;
+
+        using IEnumerator<KeyValuePair<string, object?>> iterator = arguments.GetEnumerator();
+        if (!iterator.MoveNext()) return false;
+        KeyValuePair<string, object?> argument = iterator.Current;
+        if (iterator.MoveNext() ||
+            argument.Key != "note" ||
+            argument.Value is not string candidate ||
+            !IsAllowedNoteValue(candidate))
+            return false;
+
+        note = candidate;
+        return true;
+    }
 
     internal sealed class Grant(string workspace, string note, bool allowed)
     {
@@ -184,10 +208,7 @@ internal static class AgentTurnFixture
                 return Finish(Status.Invalid, reason: InvalidReason.RepeatedCallId);
             if (call.Name != Tool)
                 return Finish(Status.Invalid, reason: InvalidReason.UnofferedTool);
-            if (call.Arguments is not { Count: 1 } arguments ||
-                arguments.Keys.Single() != "note" ||
-                !arguments.TryGetValue("note", out var value) ||
-                value is not string note || note != Note)
+            if (!TryGetAllowedNote(call.Arguments, out string note))
                 return Finish(Status.Invalid, reason: InvalidReason.MalformedArguments);
 
             var receipt = workspace.Read(Workspace, note, call.CallId, token);
@@ -277,18 +298,85 @@ internal static class AgentTurnFixture
             JsonElement arguments = fields["arguments"];
             if (arguments.ValueKind != JsonValueKind.Object)
                 return new(ProposalKind.MalformedArguments, null, null, null, null, ProposalFormat.OtherParseRejection);
-            Dictionary<string, JsonElement> argumentFields = [];
+            Dictionary<string, object?> argumentFields = new(StringComparer.Ordinal);
             foreach (var property in arguments.EnumerateObject())
             {
-                if (!argumentFields.TryAdd(property.Name, property.Value))
+                if (!TryDecodeJsonValue(property.Value, out object? value, out bool duplicateProperty))
+                    return duplicateProperty
+                        ? new(ProposalKind.DuplicateField, null, null, null, null, ProposalFormat.DuplicateProperties)
+                        : new(ProposalKind.MalformedArguments, null, null, null, null, ProposalFormat.OtherParseRejection);
+                if (!argumentFields.TryAdd(property.Name, value))
                     return new(ProposalKind.DuplicateField, null, null, null, null, ProposalFormat.DuplicateProperties);
             }
-            if (argumentFields.Count != 1 || !argumentFields.TryGetValue("note", out JsonElement noteValue) ||
-                noteValue.ValueKind != JsonValueKind.String)
-                return new(ProposalKind.MalformedArguments, null, null, null, null, ProposalFormat.OtherParseRejection);
 
-            string note = noteValue.GetString() ?? string.Empty;
-            return new(ProposalKind.ToolCall, null, callId, name, note);
+            string? note = argumentFields.TryGetValue("note", out object? noteValue) ? noteValue as string : null;
+            return new(ProposalKind.ToolCall, null, callId, name, note, Arguments: argumentFields);
+        }
+    }
+
+    private static bool TryDecodeJsonValue(JsonElement element, out object? value, out bool duplicateProperty)
+    {
+        duplicateProperty = false;
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+            {
+                Dictionary<string, object?> properties = new(StringComparer.Ordinal);
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    if (!TryDecodeJsonValue(property.Value, out object? propertyValue, out duplicateProperty))
+                    {
+                        value = null;
+                        return false;
+                    }
+                    if (!properties.TryAdd(property.Name, propertyValue))
+                    {
+                        duplicateProperty = true;
+                        value = null;
+                        return false;
+                    }
+                }
+                value = properties;
+                return true;
+            }
+            case JsonValueKind.Array:
+            {
+                List<object?> items = [];
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    if (!TryDecodeJsonValue(item, out object? itemValue, out duplicateProperty))
+                    {
+                        value = null;
+                        return false;
+                    }
+                    items.Add(itemValue);
+                }
+                value = items;
+                return true;
+            }
+            case JsonValueKind.String:
+                value = element.GetString();
+                return true;
+            case JsonValueKind.Number:
+                if (element.TryGetInt64(out long integer))
+                    value = integer;
+                else if (element.TryGetDecimal(out decimal decimalValue))
+                    value = decimalValue;
+                else
+                    value = element.Clone();
+                return true;
+            case JsonValueKind.True:
+                value = true;
+                return true;
+            case JsonValueKind.False:
+                value = false;
+                return true;
+            case JsonValueKind.Null:
+                value = null;
+                return true;
+            default:
+                value = null;
+                return false;
         }
     }
 
@@ -464,8 +552,9 @@ internal static class AgentTurnFixture
                     return new ChatResponse(new ChatMessage(ChatRole.Assistant, [new TextContent(text)]));
                 }
 
-                var call = new FunctionCallContent(proposal.CallId!, proposal.Name!,
-                    new Dictionary<string, object?> { ["note"] = proposal.Note });
+                Dictionary<string, object?> arguments = proposal.Arguments
+                    ?? throw new InvalidOperationException("Parsed tool proposal arguments were unavailable.");
+                var call = new FunctionCallContent(proposal.CallId!, proposal.Name!, arguments);
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]));
             }
             finally
@@ -539,8 +628,7 @@ internal static class AgentTurnFixture
                     history[index].Contents is not [FunctionCallContent call] ||
                     call.Exception is not null || call.InformationalOnly ||
                     string.IsNullOrWhiteSpace(call.CallId) || call.Name != Tool ||
-                    call.Arguments is not { Count: 1 } args ||
-                    !args.TryGetValue("note", out object? noteValue) || noteValue is not string note || note != Note ||
+                    !TryGetAllowedNote(call.Arguments, out string note) ||
                     history[index + 1].Role != ChatRole.Tool ||
                     history[index + 1].Contents is not [FunctionResultContent result] ||
                     result.CallId != call.CallId || !Equals(result.Result, Contents))

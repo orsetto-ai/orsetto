@@ -65,6 +65,23 @@ JSON-object guidance. Native transport extraction and structural envelope
 guidance will be investigated next; the dispatcher and its invocation witnesses
 will remain strict. No native agent success is claimed.
 
+The [structural-envelope run](https://github.com/orsetto-ai/orsetto/actions/runs/53328991666)
+at `b52de7f756932cd336033adc4bcc62cefe23d818` returned
+`{"agent_case":1,"agent_failure":3,"cleanup_failed":0,"error":1,"passed":0,"stage":17}`.
+Proposal parsing passed, but the valid-case shape/witness check failed.
+The adapter publishes generated text directly; a fake-session test separately
+verified unchanged JSON transport. The structural schema constrains the existing
+call/text envelope, not tool names, call IDs or argument contents. The next
+investigation found fixture-fixed first-call IDs and overly specific rejected
+names/argument values in the witness checks. Those checks will accept genuine
+provider IDs and genuinely rejected proposals without rewriting output; valid
+names/arguments and repeated actual IDs will remain strict. This does not prove
+which field differed in the failed run. Optional `agent_witness` categories 1-8
+will identify a remaining shape/witness failure only at stage 17 with
+`agent_failure=3`, without exporting proposal text. Success and other failure
+stages will forbid that field. Actual invocations and receipt identity will
+remain authoritative; this failed run is not acceptance.
+
 ## Separate trained-model candidate
 
 The separate `trained_run.py --run` path is an opt-in proposal. It does not

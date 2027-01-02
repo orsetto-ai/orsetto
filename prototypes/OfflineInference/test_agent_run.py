@@ -109,28 +109,34 @@ class AgentProofTests(unittest.TestCase):
         self.assertEqual(calls[-1], ("docker", "rm", "--force", "--volumes", identifier))
 
     def test_native_agent_failure_stays_numeric_and_container_is_removed(self):
-        failure = {"passed": 0, "stage": 17, "error": 1, "agent_case": 1, "agent_failure": 2, "agent_format": 2}
-        calls = []
-        identifier = "a" * 64
+        for diagnostics in ({"agent_failure": 2, "agent_format": 2},
+                            {"agent_failure": 3, "agent_witness": 4}):
+            for cleanup_failed in (False, True):
+                with self.subTest(diagnostics=diagnostics, cleanup_failed=cleanup_failed):
+                    failure = {"passed": 0, "stage": 17, "error": 1, "agent_case": 1, **diagnostics}
+                    calls = []
+                    identifier = "a" * 64
 
-        def command(*args, **kwargs):
-            calls.append(args)
-            if args[1] == "create":
-                return identifier.encode("ascii")
-            if args[1] == "inspect":
-                return json.dumps([agent_container()]).encode("ascii")
-            if args[1] == "wait":
-                return b"1"
-            if args[1] == "cp" and args[-1] == "-":
-                return archive(failure)
-            return b""
+                    def command(*args, **kwargs):
+                        calls.append(args)
+                        if args[1] == "create":
+                            return identifier.encode("ascii")
+                        if args[1] == "inspect":
+                            return json.dumps([agent_container()]).encode("ascii")
+                        if args[1] == "wait":
+                            return b"1"
+                        if args[1] == "cp" and args[-1] == "-":
+                            return archive(failure)
+                        if args[1] == "rm" and cleanup_failed:
+                            raise ValueError("Synthetic removal failure.")
+                        return b""
 
-        with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=command):
-            with self.assertRaises(run.ProofFailure) as caught:
-                run.run_container("synthetic-policy", True, trained=True,
-                                  model_directory=Path("synthetic-model"), agent=True)
-        self.assertEqual(caught.exception.report(), {**failure, "cleanup_failed": 0})
-        self.assertEqual(calls[-1], ("docker", "rm", "--force", "--volumes", identifier))
+                    with patch.object(run, "require_hosted_runner"), patch.object(run, "command", side_effect=command):
+                        with self.assertRaises(run.ProofFailure) as caught:
+                            run.run_container("synthetic-policy", True, trained=True,
+                                              model_directory=Path("synthetic-model"), agent=True)
+                    self.assertEqual(caught.exception.report(), {**failure, "cleanup_failed": int(cleanup_failed)})
+                    self.assertEqual(calls[-1], ("docker", "rm", "--force", "--volumes", identifier))
 
     def test_failure_diagnostics_are_bounded_paired_and_agent_only(self):
         valid = {"passed": 0, "stage": 17, "error": 1, "agent_case": 1, "agent_failure": 2}
@@ -174,6 +180,36 @@ class AgentProofTests(unittest.TestCase):
         for reason, category in ((None, 2), (1, 2), (2, 9), (2, True), (2, 2.0)):
             with self.subTest(reason=reason, category=category), self.assertRaises(ValueError):
                 run.ProofFailure(17, 1, agent_case=1, agent_failure=reason, agent_format=category)
+
+    def test_witness_diagnostics_cannot_escape_the_witness_failure(self):
+        valid = {"passed": 0, "stage": 17, "error": 1,
+                 "agent_case": 1, "agent_failure": 3, "agent_witness": 4}
+        for category in range(1, 9):
+            result = {**valid, "agent_witness": category}
+            with self.subTest(category=category):
+                self.assertEqual(run.read_result(archive(result), True, True, agent=True), result)
+                self.assertEqual(run.ProofFailure(17, 1, agent_case=1, agent_failure=3,
+                                                  agent_witness=category).report(),
+                                 {**result, "cleanup_failed": 0})
+        for key, values in {
+            "agent_witness": (0, 9, True, 2.5, "synthetic"),
+            "agent_failure": (1, 2, 8), "stage": (16, 18), "passed": (1,), "error": (0,),
+            "agent_format": (2,),
+        }.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    run.read_result(archive({**valid, key: value}), True, True, agent=True)
+        for key in ("agent_case", "agent_failure"):
+            incomplete = dict(valid)
+            del incomplete[key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                run.read_result(archive(incomplete), True, True, agent=True)
+        for offline, trained in ((False, False), (True, False), (True, True)):
+            with self.subTest(offline=offline, trained=trained), self.assertRaises(ValueError):
+                run.read_result(archive(valid), offline, trained)
+        for reason, category in ((None, 4), (2, 4), (3, 9), (3, True), (3, 4.0)):
+            with self.subTest(reason=reason, category=category), self.assertRaises(ValueError):
+                run.ProofFailure(17, 1, agent_case=1, agent_failure=reason, agent_witness=category)
 
     def test_agent_entrypoint_rejects_unknown_arguments_before_acquisition(self):
         for arguments in ([], ["--run", "--agent"], ["--run", "synthetic-command"]):

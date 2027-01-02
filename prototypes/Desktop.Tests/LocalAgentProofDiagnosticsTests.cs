@@ -18,7 +18,16 @@ public sealed class LocalAgentProofDiagnosticsTests
     [InlineData(6, 8)]
     public void FailureDiagnosticsContainOnlyBoundedNumericFields(int caseNumber, int failureNumber)
     {
-        var result = new Dictionary<string, double> { ["agent_format"] = 99 };
+        var result = new Dictionary<string, double>
+        {
+            ["stage"] = 17,
+            ["agent_format"] = 99,
+            ["agent_witness"] = 99
+        };
+        LocalAgentProof.AgentWitness? witness =
+            failureNumber == (int)LocalAgentProof.AgentFailure.ProposalWitness
+                ? LocalAgentProof.AgentWitness.Other
+                : null;
 
         LocalAgentProof.RecordFailure(
             result,
@@ -26,43 +35,444 @@ public sealed class LocalAgentProofDiagnosticsTests
             (LocalAgentProof.AgentFailure)failureNumber,
             failureNumber == (int)LocalAgentProof.AgentFailure.ProposalParse
                 ? AgentTurnFixture.ProposalFormat.OtherParseRejection
-                : null);
+                : null,
+            witness);
 
-        Assert.Equal(failureNumber == (int)LocalAgentProof.AgentFailure.ProposalParse ? 3 : 2, result.Count);
+        Assert.Equal(
+            failureNumber is (int)LocalAgentProof.AgentFailure.ProposalParse or
+                (int)LocalAgentProof.AgentFailure.ProposalWitness ? 4 : 3,
+            result.Count);
         Assert.Equal(caseNumber, result["agent_case"]);
         Assert.Equal(failureNumber, result["agent_failure"]);
         if (failureNumber == (int)LocalAgentProof.AgentFailure.ProposalParse)
             Assert.Equal((int)AgentTurnFixture.ProposalFormat.OtherParseRejection, result["agent_format"]);
         else
             Assert.DoesNotContain("agent_format", result.Keys);
+        if (witness is not null)
+            Assert.Equal((int)witness.Value, result["agent_witness"]);
+        else
+            Assert.DoesNotContain("agent_witness", result.Keys);
+    }
+
+    [Fact]
+    public void WitnessDiagnosticRequiresStage17AndAnExplicitWitnessCode()
+    {
+        Dictionary<string, double> wrongStage = new() { ["stage"] = 16 };
+        Assert.Throws<ArgumentException>(() => LocalAgentProof.RecordFailure(
+            wrongStage,
+            LocalAgentProof.AgentCase.Valid,
+            LocalAgentProof.AgentFailure.ProposalWitness,
+            witness: LocalAgentProof.AgentWitness.NameMismatch));
+
+        Dictionary<string, double> missingWitness = new() { ["stage"] = 17 };
+        Assert.Throws<ArgumentOutOfRangeException>(() => LocalAgentProof.RecordFailure(
+            missingWitness,
+            LocalAgentProof.AgentCase.Valid,
+            LocalAgentProof.AgentFailure.ProposalWitness));
     }
 
     [Fact]
     public void ExpectedNativeCaseHasNoDiagnosticClassification()
     {
-        AgentTurnFixture.Proposal proposal = ValidProposal();
-        AgentTurnFixture.Receipt receipt = ValidReceipt();
+        const string providerCallId = "provider-generated-call-83";
+        AgentTurnFixture.Proposal proposal = ValidProposal() with { CallId = providerCallId };
+        AgentTurnFixture.Receipt receipt = ValidReceipt(providerCallId);
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Success,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.ToolCall, AgentTurnFixture.ProposalKind.PlainText],
+            2,
+            1,
+            [receipt]);
+        Dictionary<string, double> result = new()
+        {
+            ["agent_valid"] = 1,
+            ["agent_model_requests"] = 2,
+            ["agent_tool_invocations"] = 1
+        };
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn,
+            [
+                proposal,
+                new(AgentTurnFixture.ProposalKind.PlainText, "Verified result.", null, null, null)
+            ],
+            AgentTurnFixture.Status.Success,
+            AgentTurnFixture.InvalidReason.None,
+            2, 1,
+            [
+                ValidProposal() with { CallId = null },
+                new(AgentTurnFixture.ProposalKind.PlainText, null, null, null, null)
+            ],
+            [ExpectedReceipt(null)],
+            LocalAgentProof.AgentCase.Valid);
+
+        Assert.Null(failure);
+        Assert.DoesNotContain("agent_case", result.Keys);
+        Assert.DoesNotContain("agent_failure", result.Keys);
+        Assert.DoesNotContain("agent_witness", result.Keys);
+    }
+
+    [Fact]
+    public void UnofferedWitnessAcceptsAnyDifferentToolNameAndProviderId()
+    {
+        AgentTurnFixture.Proposal proposal = ValidProposal() with
+        {
+            CallId = "provider-unoffered-call-19",
+            Name = "read_another_synthetic_note"
+        };
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.UnofferedTool,
+            [AgentTurnFixture.ProposalKind.ToolCall],
+            1,
+            0,
+            []);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn,
+            [proposal],
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.UnofferedTool,
+            1,
+            0,
+            [
+                new(AgentTurnFixture.ProposalKind.ToolCall, null, null, null, AgentTurnFixture.Note)
+            ],
+            [],
+            LocalAgentProof.AgentCase.Unoffered);
+
+        Assert.Null(failure);
+        Assert.Equal(
+            LocalAgentProof.AgentWitness.NameMismatch,
+            LocalAgentProof.ClassifyProposalWitness(
+                turn,
+                [ValidProposal()],
+                [new(AgentTurnFixture.ProposalKind.ToolCall, null, null, null, AgentTurnFixture.Note)],
+                LocalAgentProof.AgentCase.Unoffered));
+    }
+
+    [Theory]
+    [InlineData("not-fixture-note")]
+    [InlineData("another-invalid-synthetic-note")]
+    public void MalformedWitnessAcceptsAnyInvalidNoteString(string invalidNote)
+    {
+        AgentTurnFixture.Proposal proposal = ValidProposal() with
+        {
+            CallId = "provider-malformed-call-27",
+            Note = invalidNote,
+            Arguments = new Dictionary<string, object?> { ["note"] = invalidNote }
+        };
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.MalformedArguments,
+            [AgentTurnFixture.ProposalKind.ToolCall],
+            1,
+            0,
+            []);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn,
+            [proposal],
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.MalformedArguments,
+            1,
+            0,
+            [new(AgentTurnFixture.ProposalKind.ToolCall, null, null,
+                AgentTurnFixture.Tool, null)],
+            [],
+            LocalAgentProof.AgentCase.Malformed);
+
+        Assert.Null(failure);
+    }
+
+    public static IEnumerable<object[]> MalformedArgumentWitnesses()
+    {
+        yield return [new Dictionary<string, object?>(), false];
+        yield return [new Dictionary<string, object?>
+        {
+            ["note"] = AgentTurnFixture.Note,
+            ["extra"] = true
+        }, true];
+        yield return [new Dictionary<string, object?> { ["note"] = 7L }, false];
+        yield return [new Dictionary<string, object?>
+        {
+            ["note"] = new Dictionary<string, object?> { ["nested"] = "invalid" }
+        }, false];
+    }
+
+    [Theory]
+    [MemberData(nameof(MalformedArgumentWitnesses))]
+    public void MalformedWitnessAcceptsEveryDispatcherRejectedArgumentShape(
+        Dictionary<string, object?> arguments,
+        bool hasStringNote)
+    {
+        AgentTurnFixture.Proposal proposal = ValidProposal() with
+        {
+            CallId = "provider-malformed-shape-37",
+            Note = hasStringNote ? AgentTurnFixture.Note : null,
+            Arguments = arguments
+        };
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.MalformedArguments,
+            [AgentTurnFixture.ProposalKind.ToolCall],
+            1,
+            0,
+            []);
+
+        Assert.Null(LocalAgentProof.ClassifyProposalWitness(
+            turn,
+            [proposal],
+            [new(AgentTurnFixture.ProposalKind.ToolCall, null, null,
+                AgentTurnFixture.Tool, null)],
+            LocalAgentProof.AgentCase.Malformed));
+    }
+
+    [Fact]
+    public void ValidArgumentsCannotSatisfyTheMalformedWitness()
+    {
+        AgentTurnFixture.Proposal proposal = ValidProposal() with { CallId = "provider-valid-call-29" };
         AgentTurnFixture.Result turn = Turn(
             AgentTurnFixture.Status.Success,
             AgentTurnFixture.InvalidReason.None,
             [AgentTurnFixture.ProposalKind.ToolCall],
             1,
             1,
-            [receipt]);
-        Dictionary<string, double> result = new()
-        {
-            ["agent_valid"] = 1,
-            ["agent_model_requests"] = 1,
-            ["agent_tool_invocations"] = 1
-        };
+            [ValidReceipt("provider-valid-call-29")]);
 
         LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
-            turn, [proposal], AgentTurnFixture.Status.Success, AgentTurnFixture.InvalidReason.None,
-            1, 1, [proposal], [receipt]);
+            turn,
+            [proposal],
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.MalformedArguments,
+            1,
+            0,
+            [new(AgentTurnFixture.ProposalKind.ToolCall, null, null,
+                AgentTurnFixture.Tool, null)],
+            [],
+            LocalAgentProof.AgentCase.Malformed);
+
+        Assert.Equal(LocalAgentProof.AgentFailure.ProposalWitness, failure);
+        Assert.Equal(
+            LocalAgentProof.AgentWitness.ArgumentsMismatch,
+            LocalAgentProof.ClassifyProposalWitness(
+                turn,
+                [proposal],
+                [new(AgentTurnFixture.ProposalKind.ToolCall, null, null,
+                    AgentTurnFixture.Tool, null)],
+                LocalAgentProof.AgentCase.Malformed));
+    }
+
+    [Fact]
+    public void DispatcherArgumentValidationRejectsMalformedValuesAndShapes()
+    {
+        Dictionary<string, object?> valid = new() { ["note"] = AgentTurnFixture.Note };
+        Assert.True(AgentTurnFixture.TryGetAllowedNote(valid, out string note));
+        Assert.Equal(AgentTurnFixture.Note, note);
+
+        Assert.False(AgentTurnFixture.TryGetAllowedNote(
+            new Dictionary<string, object?> { ["note"] = "other-note" }, out _));
+        Assert.False(AgentTurnFixture.TryGetAllowedNote(
+            new Dictionary<string, object?> { ["note"] = 7 }, out _));
+        Assert.False(AgentTurnFixture.TryGetAllowedNote(
+            new Dictionary<string, object?> { ["other"] = AgentTurnFixture.Note }, out _));
+        Assert.False(AgentTurnFixture.TryGetAllowedNote(
+            new Dictionary<string, object?>
+            {
+                ["note"] = AgentTurnFixture.Note,
+                ["extra"] = "synthetic"
+            },
+            out _));
+        Assert.False(AgentTurnFixture.TryGetAllowedNote(null, out _));
+    }
+
+    [Fact]
+    public void DeniedWitnessAcceptsAnyProviderIdAndRequiresNoReceiptOrInvocation()
+    {
+        AgentTurnFixture.Proposal proposal = ValidProposal() with { CallId = "provider-denied-call-31" };
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Denied,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.ToolCall],
+            1,
+            0,
+            []);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn,
+            [proposal],
+            AgentTurnFixture.Status.Denied,
+            AgentTurnFixture.InvalidReason.None,
+            1,
+            0,
+            [ValidProposal() with { CallId = null }],
+            [],
+            LocalAgentProof.AgentCase.Denied);
 
         Assert.Null(failure);
-        Assert.DoesNotContain("agent_case", result.Keys);
-        Assert.DoesNotContain("agent_failure", result.Keys);
+        Assert.Empty(turn.Receipts);
+        Assert.Equal(0, turn.ToolInvocations);
+    }
+
+    [Fact]
+    public void RepeatedCallWitnessReusesTheActualProviderCallIdAndReceiptId()
+    {
+        const string providerCallId = "provider-generated-call-83";
+        AgentTurnFixture.Proposal first = ValidProposal() with { CallId = providerCallId };
+        AgentTurnFixture.Proposal repeated = first;
+        AgentTurnFixture.Receipt receipt = ValidReceipt(providerCallId);
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.RepeatedCallId,
+            [AgentTurnFixture.ProposalKind.ToolCall, AgentTurnFixture.ProposalKind.ToolCall],
+            2,
+            1,
+            [receipt]);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn,
+            [first, repeated],
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.RepeatedCallId,
+            2,
+            1,
+            [ValidProposal() with { CallId = null }, ValidProposal() with { CallId = null }],
+            [ExpectedReceipt(null)],
+            LocalAgentProof.AgentCase.Repeated);
+
+        Assert.Null(failure);
+    }
+
+    [Fact]
+    public void RepeatedCallWitnessRejectsASecondDifferentProviderCallId()
+    {
+        AgentTurnFixture.Proposal first = ValidProposal() with { CallId = "provider-call-first" };
+        AgentTurnFixture.Proposal second = ValidProposal() with { CallId = "provider-call-second" };
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Success,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.ToolCall, AgentTurnFixture.ProposalKind.ToolCall],
+            2,
+            2,
+            [ValidReceipt("provider-call-first"), ValidReceipt("provider-call-second")]);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn,
+            [first, second],
+            AgentTurnFixture.Status.Invalid,
+            AgentTurnFixture.InvalidReason.RepeatedCallId,
+            2,
+            1,
+            [ValidProposal() with { CallId = null }, ValidProposal() with { CallId = null }],
+            [ExpectedReceipt(null)],
+            LocalAgentProof.AgentCase.Repeated);
+
+        Assert.Equal(LocalAgentProof.AgentFailure.ProposalWitness, failure);
+    }
+
+    [Fact]
+    public void GeneratedCallReceiptMustMatchTheActualProviderCallId()
+    {
+        AgentTurnFixture.Proposal proposal = ValidProposal() with { CallId = "provider-call-actual" };
+        AgentTurnFixture.Receipt incorrectReceipt = ValidReceipt("different-provider-call");
+        AgentTurnFixture.Result turn = Turn(
+            AgentTurnFixture.Status.Success,
+            AgentTurnFixture.InvalidReason.None,
+            [AgentTurnFixture.ProposalKind.ToolCall],
+            1,
+            1,
+            [incorrectReceipt]);
+
+        LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
+            turn,
+            [proposal],
+            AgentTurnFixture.Status.Success,
+            AgentTurnFixture.InvalidReason.None,
+            1,
+            1,
+            [ValidProposal() with { CallId = null }],
+            [ExpectedReceipt(null)],
+            LocalAgentProof.AgentCase.Valid);
+
+        Assert.Equal(LocalAgentProof.AgentFailure.Receipt, failure);
+    }
+
+    public static IEnumerable<object[]> ProposalWitnessCases()
+    {
+        yield return [1, (int)LocalAgentProof.AgentWitness.ExpectedCallMissingOrText];
+        yield return [2, (int)LocalAgentProof.AgentWitness.ExpectedTextInsteadOfCall];
+        yield return [3, (int)LocalAgentProof.AgentWitness.NameMismatch];
+        yield return [4, (int)LocalAgentProof.AgentWitness.ArgumentsMismatch];
+        yield return [5, (int)LocalAgentProof.AgentWitness.InvalidFirstCallId];
+        yield return [6, (int)LocalAgentProof.AgentWitness.RepeatedCallIdMismatch];
+        yield return [7, (int)LocalAgentProof.AgentWitness.ProposalProjectionMismatch];
+        yield return [8, (int)LocalAgentProof.AgentWitness.Other];
+    }
+
+    [Theory]
+    [MemberData(nameof(ProposalWitnessCases))]
+    public void WitnessDiagnosticIdentifiesTheRejectedPredicate(
+        int scenarioNumber,
+        int expectedWitnessNumber)
+    {
+        (AgentTurnFixture.Result turn, AgentTurnFixture.Proposal[] observed,
+            AgentTurnFixture.Proposal[] expected, LocalAgentProof.AgentCase agentCase) =
+            CreateProposalWitnessCase(scenarioNumber);
+        Assert.Equal(
+            (LocalAgentProof.AgentWitness)expectedWitnessNumber,
+            LocalAgentProof.ClassifyProposalWitness(turn, observed, expected, agentCase));
+    }
+
+    private static (
+        AgentTurnFixture.Result Turn,
+        AgentTurnFixture.Proposal[] Observed,
+        AgentTurnFixture.Proposal[] Expected,
+        LocalAgentProof.AgentCase Case) CreateProposalWitnessCase(int scenarioNumber)
+    {
+        AgentTurnFixture.Proposal expectedCall = ValidProposal() with { CallId = null };
+        AgentTurnFixture.Proposal expectedMalformedCall = expectedCall with
+        {
+            Note = null,
+            Arguments = null
+        };
+        AgentTurnFixture.Proposal actualCall = ValidProposal() with { CallId = "provider-call-41" };
+        AgentTurnFixture.Proposal expectedText = new(
+            AgentTurnFixture.ProposalKind.PlainText, null, null, null, null);
+        AgentTurnFixture.Proposal actualText = expectedText with { Text = "synthetic response" };
+
+        return scenarioNumber switch
+        {
+            1 => (Turn(AgentTurnFixture.Status.MissingTool, AgentTurnFixture.InvalidReason.None,
+                    [AgentTurnFixture.ProposalKind.PlainText], 1, 0, []),
+                [actualText], [expectedCall], LocalAgentProof.AgentCase.Valid),
+            2 => (Turn(AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.None,
+                    [AgentTurnFixture.ProposalKind.ToolCall], 1, 0, []),
+                [actualCall], [expectedText], LocalAgentProof.AgentCase.Missing),
+            3 => (Turn(AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.UnofferedTool,
+                    [AgentTurnFixture.ProposalKind.ToolCall], 1, 0, []),
+                [actualCall with { Name = "unoffered-synthetic" }],
+                [expectedCall], LocalAgentProof.AgentCase.Valid),
+            4 => (Turn(AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.MalformedArguments,
+                    [AgentTurnFixture.ProposalKind.ToolCall], 1, 0, []),
+                [actualCall],
+                [expectedMalformedCall], LocalAgentProof.AgentCase.Malformed),
+            5 => (Turn(AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.InvalidCallId,
+                    [AgentTurnFixture.ProposalKind.ToolCall], 1, 0, []),
+                [actualCall with { CallId = " " }],
+                [expectedCall], LocalAgentProof.AgentCase.Valid),
+            6 => (Turn(AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.RepeatedCallId,
+                    [AgentTurnFixture.ProposalKind.ToolCall, AgentTurnFixture.ProposalKind.ToolCall], 2, 1, []),
+                [actualCall, actualCall with { CallId = "provider-call-42" }],
+                [expectedCall, expectedCall], LocalAgentProof.AgentCase.Repeated),
+            7 => (Turn(AgentTurnFixture.Status.Invalid, AgentTurnFixture.InvalidReason.None,
+                    [AgentTurnFixture.ProposalKind.PlainText], 1, 0, []),
+                [actualCall], [expectedCall], LocalAgentProof.AgentCase.Valid),
+            8 => (Turn(AgentTurnFixture.Status.Success, AgentTurnFixture.InvalidReason.None,
+                    [AgentTurnFixture.ProposalKind.PlainText, AgentTurnFixture.ProposalKind.PlainText], 2, 0, []),
+                [actualText, actualText], [expectedText], LocalAgentProof.AgentCase.Missing),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenarioNumber))
+        };
     }
 
     [Fact]
@@ -129,7 +539,7 @@ public sealed class LocalAgentProofDiagnosticsTests
 
         LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
             turn, [malformed], AgentTurnFixture.Status.Success, AgentTurnFixture.InvalidReason.None,
-            1, 1, [ValidProposal()], [ValidReceipt()]);
+            1, 1, [ValidProposal()], [ExpectedReceipt()]);
 
         Assert.Equal(LocalAgentProof.AgentFailure.ProposalParse, failure);
         Assert.Equal(
@@ -155,7 +565,7 @@ public sealed class LocalAgentProofDiagnosticsTests
 
         LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
             turn, [actual], AgentTurnFixture.Status.Success, AgentTurnFixture.InvalidReason.None,
-            1, 1, [ValidProposal()], [ValidReceipt()]);
+            1, 1, [ValidProposal()], [ExpectedReceipt()]);
 
         Assert.Equal(LocalAgentProof.AgentFailure.ProposalParse, failure);
         Assert.Equal(
@@ -245,7 +655,7 @@ public sealed class LocalAgentProofDiagnosticsTests
 
         LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
             turn, [proposal], AgentTurnFixture.Status.Success, AgentTurnFixture.InvalidReason.None,
-            1, 1, [proposal], [ValidReceipt()]);
+            1, 1, [proposal], [ExpectedReceipt()]);
 
         Assert.Equal(LocalAgentProof.AgentFailure.Outcome, failure);
     }
@@ -264,7 +674,7 @@ public sealed class LocalAgentProofDiagnosticsTests
 
         LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
             turn, [proposal], AgentTurnFixture.Status.Success, AgentTurnFixture.InvalidReason.None,
-            1, 1, [proposal], [ValidReceipt()]);
+            1, 1, [proposal], [ExpectedReceipt()]);
 
         Assert.Equal(LocalAgentProof.AgentFailure.Counts, failure);
     }
@@ -283,7 +693,7 @@ public sealed class LocalAgentProofDiagnosticsTests
 
         LocalAgentProof.AgentFailure? failure = LocalAgentProof.ClassifyCaseFailure(
             turn, [proposal], AgentTurnFixture.Status.Success, AgentTurnFixture.InvalidReason.None,
-            1, 1, [proposal], [ValidReceipt()]);
+            1, 1, [proposal], [ExpectedReceipt()]);
 
         Assert.Equal(LocalAgentProof.AgentFailure.Receipt, failure);
     }
@@ -333,9 +743,48 @@ public sealed class LocalAgentProofDiagnosticsTests
     }
 
     [Fact]
+    public async Task WitnessAndCleanupFailuresPreserveTheStage17WitnessCode()
+    {
+        Dictionary<string, double> result = new()
+        {
+            ["stage"] = 17,
+            ["agent_case"] = (int)LocalAgentProof.AgentCase.Repeated,
+            ["agent_failure"] = (int)LocalAgentProof.AgentFailure.ProposalWitness,
+            ["agent_witness"] = (int)LocalAgentProof.AgentWitness.RepeatedCallIdMismatch
+        };
+        InvalidOperationException operationFailure = new("synthetic operation");
+        IOException cleanupFailure = new("synthetic cleanup");
+
+        AggregateException failure = await Assert.ThrowsAsync<AggregateException>(() =>
+            TrainedProof.CompleteWithCleanupAsync(
+                Task.FromException(operationFailure),
+                () =>
+                {
+                    LocalAgentProof.FinalizeCleanupResult(result, 17, operationFailed: true, cleanupFailed: true);
+                    return Task.FromException(cleanupFailure);
+                }));
+
+        Assert.Equal(17, result["stage"]);
+        Assert.Equal((int)LocalAgentProof.AgentCase.Repeated, result["agent_case"]);
+        Assert.Equal((int)LocalAgentProof.AgentFailure.ProposalWitness, result["agent_failure"]);
+        Assert.Equal(
+            (int)LocalAgentProof.AgentWitness.RepeatedCallIdMismatch,
+            result["agent_witness"]);
+        Assert.DoesNotContain("agent_format", result.Keys);
+        Assert.Contains(operationFailure, failure.InnerExceptions);
+        Assert.Contains(cleanupFailure, failure.InnerExceptions);
+    }
+
+    [Fact]
     public async Task CleanupOnlyFailureUsesCleanupStageWithoutCaseDiagnostics()
     {
-        Dictionary<string, double> result = new() { ["stage"] = 17 };
+        Dictionary<string, double> result = new()
+        {
+            ["stage"] = 17,
+            ["agent_case"] = (int)LocalAgentProof.AgentCase.Valid,
+            ["agent_failure"] = (int)LocalAgentProof.AgentFailure.ProposalWitness,
+            ["agent_witness"] = (int)LocalAgentProof.AgentWitness.Other
+        };
         IOException cleanupFailure = new("synthetic cleanup");
 
         IOException failure = await Assert.ThrowsAsync<IOException>(() =>
@@ -352,14 +801,19 @@ public sealed class LocalAgentProofDiagnosticsTests
         Assert.DoesNotContain("agent_case", result.Keys);
         Assert.DoesNotContain("agent_failure", result.Keys);
         Assert.DoesNotContain("agent_format", result.Keys);
+        Assert.DoesNotContain("agent_witness", result.Keys);
     }
 
     private static AgentTurnFixture.Proposal ValidProposal() =>
         new(AgentTurnFixture.ProposalKind.ToolCall, null, "valid-1",
-            AgentTurnFixture.Tool, AgentTurnFixture.Note);
+            AgentTurnFixture.Tool, AgentTurnFixture.Note,
+            Arguments: new Dictionary<string, object?> { ["note"] = AgentTurnFixture.Note });
 
-    private static AgentTurnFixture.Receipt ValidReceipt() =>
-        new("valid-1", AgentTurnFixture.Workspace, AgentTurnFixture.Note, AgentTurnFixture.Contents);
+    private static AgentTurnFixture.Receipt ValidReceipt(string callId = "valid-1") =>
+        new(callId, AgentTurnFixture.Workspace, AgentTurnFixture.Note, AgentTurnFixture.Contents);
+
+    private static LocalAgentProof.ReceiptExpectation ExpectedReceipt(string? callId = "valid-1") =>
+        new(callId, AgentTurnFixture.Workspace, AgentTurnFixture.Note, AgentTurnFixture.Contents);
 
     private static AgentTurnFixture.Result Turn(
         AgentTurnFixture.Status status,
