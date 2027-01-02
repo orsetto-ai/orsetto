@@ -40,6 +40,21 @@ not native desktop or ARM support.
 
 The temporary expectation has been restored exactly to its prior Pending
 assertion. No test will be weakened, disabled or replaced in the final net diff.
-The restored revision will be observed on all three runners before issue #39
-is completed; a valid YAML file or locally passing suite will not substitute
-for those actual results.
+The restored [run 53354634188](https://github.com/orsetto-ai/orsetto/actions/runs/53354634188)
+tested revision `f0cf988fdc4760538949ae3ee3cac492568f3d36` successfully:
+
+| Hosted runner | SDK | Release build | Core tests | Desktop tests |
+| --- | --- | --- | --- | --- |
+| Windows 2025 | 10.0.405 | Zero warnings/errors | 7 passed | 24 passed |
+| macOS 15 Intel | 10.0.405 | Zero warnings/errors | 7 passed | 24 passed |
+| Ubuntu 24.04 | 10.0.405 | Zero warnings/errors | 7 passed | 24 passed |
+
+All restore, build and test steps succeeded, with zero skipped tests. The
+workflow and all matrix jobs passed. Local Windows Release build and the same
+31 tests also passed, as did the isolated Python repository checker and
+whitespace checks. The exact prior core test has no final net diff.
+
+These observations cover headless synthetic solution tests only. Native
+desktop interaction, accessibility, translated UI, ARM runners and actual
+model inference were not exercised by this workflow. No private desktop data,
+model assets or secrets were supplied.
